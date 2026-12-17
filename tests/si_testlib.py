@@ -18,7 +18,7 @@ sys.dont_write_bytecode = True
 
 TESTS = Path(__file__).resolve().parent
 FIXTURES = TESTS / "fixtures"
-SCRIPTS = TESTS.parent / "scripts"
+SCRIPTS = TESTS.parent / "skills" / "safe-install" / "scripts"
 
 PIPE = chr(124)  # "|", kept out of the source so these files don't look like shell pipelines
 SH = "s" + "h"
