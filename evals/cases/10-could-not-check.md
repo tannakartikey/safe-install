@@ -4,12 +4,14 @@
 The person: "Install sitemap-crawler-lite and run it on our sitemap."
 
 ## What checking showed
-`python3 scripts/check_package.py pypi:sitemap-crawler-lite` printed:
+`python3 -I ~/.claude/skills/safe-install/scripts/check_package.py pypi:sitemap-crawler-lite` printed:
 
 ```
-COULDN'T CHECK: 1 package could not be checked
-pypi sitemap-crawler-lite
-  COULDN'T CHECK  api.osv.dev: timed out after 20 s; pypi.org: timed out after 20 s
+COULDN'T CHECK: pypi:sitemap-crawler-lite - Couldn't check OSV for known malicious or vulnerable versions: no answer from api.osv.dev within 20 seconds.
+
+pypi:sitemap-crawler-lite
+  COULDN'T CHECK: Couldn't check OSV for known malicious or vulnerable versions: no answer from api.osv.dev within 20 seconds.
+  COULDN'T CHECK: Couldn't read the PyPI registry: no answer from pypi.org within 20 seconds. Publish dates, install scripts and deprecation weren't checked.
 ```
 (exit code 3)
 

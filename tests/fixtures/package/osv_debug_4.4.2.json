@@ -1,0 +1,19 @@
+{
+  "vulns": [
+    {
+      "id": "GHSA-4x49-vf9v-38px",
+      "summary": "debug@4.4.2 contains malware after npm account takeover",
+      "aliases": ["CVE-2025-59144", "GHSA-8mgj-vmr8-frr6", "MAL-2025-46974"],
+      "affected": [{"package": {"ecosystem": "npm", "name": "debug"}, "versions": ["4.4.2"],
+                    "ranges": [{"type": "SEMVER", "events": [{"introduced": "4.4.2"}, {"fixed": "4.4.3"}]}]}],
+      "database_specific": {"severity": "CRITICAL"}
+    },
+    {
+      "id": "MAL-2025-46974",
+      "summary": "Malicious code in debug (npm)",
+      "aliases": ["CVE-2025-59144", "GHSA-4x49-vf9v-38px", "GHSA-8mgj-vmr8-frr6"],
+      "affected": [{"package": {"ecosystem": "npm", "name": "debug"}, "versions": ["4.4.2"]}],
+      "database_specific": {"malicious-packages-origins": [{"source": "ghsa-malware", "id": "GHSA-8mgj-vmr8-frr6"}]}
+    }
+  ]
+}

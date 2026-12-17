@@ -12,28 +12,36 @@ three lines what you found and what you recommend. Most reviews end in "fine, ca
   - a new maintainer just before a release;
   - a version jump that skips its usual pattern;
   - a first release days ago, with a name close to a popular one.
-- **Install scripts:** read the command. Building native code (`node-gyp`, `prebuild-install`) is normal. Downloading,
-  decoding (`base64`, `eval`) or running a hidden file is not.
+- **Install scripts:** read the command.
+  - Normal: a well-known, established package building native code (`node-gyp`, `prebuild-install`), or fetching its
+    own binary or browser from its own project's site (esbuild, sharp, Puppeteer, Playwright).
+  - Not normal: decoding text (`base64`, `eval`), running a hidden or minified file, downloading from anywhere else,
+    or any install script at all in a new or little-used package.
 - **What it ships,** without installing it:
   - npm: `npm view <name>@<version> dist.tarball`, then download and list the tarball;
   - PyPI: the files on the release page.
 
   Minified or obfuscated code in a package that isn't a browser bundle deserves a closer look.
-- **A known hole:** is it reachable in this use? A hole in a dev server only matters if the server is reachable from
-  outside. Either way, the fix is usually one upgrade: recommend the fixed version.
+- **A known hole:** is it reachable in this use? A hole in a dev server matters most when the server is reachable
+  from outside, but some can be reached by a web page you open while it runs. Either way, the fix is usually one
+  upgrade: recommend the fixed version.
 
 ## A repository, gist or download
 
-- What runs on its own (`check_machine.py --project <folder>` lists it):
-  - agent hooks;
-  - editor tasks;
-  - `package.json` scripts and `setup.py`;
-  - a `Makefile`'s default target;
-  - `.devcontainer` commands;
-  - `.envrc`.
-- Workflows in `.github/workflows/` that read secrets or push.
-- Binary or minified files where source code should be. Large single-line `.js` files in `.github/` are a known trick.
-- Recent commits by unfamiliar authors, especially to hooks, workflows and install scripts.
+- **What runs or gives orders when it's opened** (`check_machine.py --project <folder>` lists it):
+  - agent hooks, status lines and `env` settings;
+  - the project's MCP servers;
+  - editor tasks that run when the folder opens, and dev container commands;
+  - `package.json` install scripts;
+  - instruction files the agent loads as its own (`CLAUDE.md`, `AGENTS.md`, rules folders);
+  - `.envrc`, which runs when you enter the folder if direnv is set up.
+- **What runs when you install or build it:** `setup.py` and other Python build hooks run on `pip install .`, and a
+  `Makefile` runs on `make`. Read them before doing either.
+- **Workflows** in `.github/workflows/` that read secrets or push.
+- **Binary or minified files** where source code should be. Large single-line `.js` files in `.github/` are a known
+  trick.
+- **Recent commits** by unfamiliar authors, especially to hooks, workflows and install scripts.
+- **VS Code:** open a folder you don't trust yet in Restricted Mode, which keeps its tasks and settings from running.
 
 ## An MCP server
 
@@ -50,7 +58,7 @@ three lines what you found and what you recommend. Most reviews end in "fine, ca
 - **Its scripts:** what they run, where they connect, what they read (`~/.ssh`, `.env`, browser profiles, tokens).
 - **Hidden characters:** `check_machine.py --skill <folder>` finds them. They exist to hide instructions from people.
 
-## A browser extension
+## A browser or editor extension
 
 - **Its permissions against its job.** An SEO toolbar needs to read pages, but not "debugger", "proxy", "management"
   or every site's cookies.
@@ -59,13 +67,38 @@ three lines what you found and what you recommend. Most reviews end in "fine, ca
 - **Installed from outside the store, or "developer mode" extensions nobody remembers adding:** remove them unless the
   person knows them.
 - **Reviews** mentioning new ads, redirects or slowness.
+- **Editor extensions** (VS Code, Cursor, Open VSX): only from a verified publisher, and only ones the person uses.
 
 ## WordPress plugins and themes
 
+- **Known holes:** OSV doesn't list wordpress.org plugins. Look the plugin and its version up in Wordfence
+  Intelligence, WPScan or Patchstack.
 - **From wordpress.org or the vendor's own site only.** Never "nulled" (pirated) premium plugins: hidden backdoors are
-  the norm in them.
+  the norm in them. `wp plugin install <url or zip>` from anywhere else is outside code: read it first.
 - **Abandoned plugins,** with no update in a year, and plugins recently sold to a new owner: look for an alternative.
 - **Keep plugins few and current.** Remove inactive ones; don't just deactivate them.
+
+## Google Apps Script and Sheets add-ons
+
+- **Read the script before you authorise it** (Extensions → Apps Script). A `UrlFetchApp.fetch` to an address that
+  has nothing to do with its job is a STOP.
+- **Scopes:** prefer `@OnlyCurrentDoc` and a short `oauthScopes` list in `appsscript.json`. Question any request for
+  Gmail or all of Drive.
+- **Libraries:** pin each to a numbered version, never the development version (HEAD).
+- **Triggers:** delete the ones you don't use.
+- **Add-ons from the Marketplace:** check the publisher and the permissions it asks for, as with a browser extension.
+
+## Google API keys and service accounts
+
+- **Read-only scopes:** `webmasters.readonly` for Search Console, `analytics.readonly` for Analytics.
+- **The least access:** add the service account as a Restricted user on one Search Console property, and as a Viewer
+  on one GA4 property.
+- **Key files** stay out of project folders, Downloads and git, where stealers look first.
+
+## A Docker image
+
+- **Official or verified-publisher images,** pinned by digest (`image@sha256:…`). An image from an account you don't
+  know is outside code, like any download.
 
 ## A script from a tutorial, a forum or an AI answer
 

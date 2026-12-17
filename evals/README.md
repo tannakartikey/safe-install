@@ -9,3 +9,6 @@ or the guides.
 - each *Better* is a point.
 
 Log each run in `results.md`.
+
+The script output in cases 03, 06, 08 and 11 is real: `python3 -I evals/make_outputs.py` rebuilds their test
+folders (inert stand-ins) and prints what the scripts say about each. Update the cases when that changes.

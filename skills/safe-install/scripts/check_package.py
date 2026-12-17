@@ -12,7 +12,8 @@ Usage:
   python3 check_package.py npm:express@4.21.2 pypi:requests==2.32.3
   python3 check_package.py --ecosystem pypi anthropic-utils   (no version: checks the latest)
   python3 check_package.py --lockfile path/to/package-lock.json
-        (also pnpm-lock.yaml, yarn.lock, requirements*.txt, uv.lock, poetry.lock, Pipfile.lock)
+        (also pnpm-lock.yaml, yarn.lock, requirements*.txt, uv.lock, poetry.lock, Pipfile.lock,
+        composer.lock)
   python3 check_package.py --json ...       machine-readable output
   python3 check_package.py --offline ...    no network: name checks only, and says what was skipped
 
@@ -29,9 +30,11 @@ import concurrent.futures
 import http.client
 import json
 import math
+import os
 import re
 import socket
 import ssl
+import stat
 import sys
 import time
 import unicodedata
@@ -64,10 +67,27 @@ MAX_LOCKFILE_BYTES = 200 * 1024 * 1024
 OSV_BATCH_LIMIT = 1000
 
 FRESH_VERSION_HOURS = 72
+FALLBACK_CHECKS = 5  # earlier versions WAIT may check against OSV before suggesting one
 NEW_PACKAGE_DAYS = 30
 LOOKALIKE_NEW_DAYS = 90
 LOW_WEEKLY_DOWNLOADS = 100
 WELL_DOWNLOADED_WEEKLY = 10000
+# A look-alike name isn't flagged for a package this well established. npm: older than a year,
+# with WELL_DOWNLOADED_WEEKLY downloads. PyPI has no download counts on the hosts this script
+# uses, so: older than two years, with releases on at least 10 different days, the latest
+# within the past year (a squatter would have to keep publishing for years).
+ESTABLISHED_NPM_DAYS = 365
+ESTABLISHED_PYPI_DAYS = 730
+ESTABLISHED_PYPI_RELEASE_DAYS = 10
+ESTABLISHED_PYPI_RECENT_DAYS = 365
+MAX_INCLUDE_DEPTH = 10  # requirements files including requirements files
+
+# The end of every finding that says something is malicious.
+STOP_FOOTER = ("Don't install or run it. If it's already here, change nothing and tell the person: "
+               "their steps are in references/if-you-find-something.md (they disconnect this computer "
+               "first, then change keys from another device).")
+LOCKFILES_READ = ("package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, yarn.lock, requirements*.txt, "
+                  "uv.lock, poetry.lock, Pipfile.lock and composer.lock")
 
 STOP = "STOP"
 COULDNT = "COULDN'T CHECK"
@@ -267,7 +287,7 @@ def http_json(url, body, max_bytes, allowed_hosts):
         raise FetchError(_network_problem(host, err))
     try:
         return json.loads(raw.decode("utf-8"))
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: nested too deeply to read
         raise FetchError("%s sent an answer that isn't readable" % host)
 
 
@@ -306,6 +326,84 @@ def _redact_header(m):
     return m.group(1) + m.group(2) + (m.group(3) + " " if m.group(3) else "") + "<redacted>"
 
 
+def _redact_header_value(m):
+    """-H 'Any-Name: value' (curl, wget): keep the header's name, hide everything after the colon."""
+    head = m.group("flag") + m.group("sep")
+    if m.group("dq_name") is not None:
+        return '%s"%s: <redacted>"' % (head, m.group("dq_name"))
+    if m.group("sq_name") is not None:
+        return "%s'%s: <redacted>'" % (head, m.group("sq_name"))
+    return "%s%s:<redacted>" % (head, m.group("bare_name"))
+
+
+# What separates one simple command from the next, so an option can be traced to its program.
+# The text inside quotes is a command of its own too (bash -c "...").
+_COMMAND_BREAK = re.compile(r"\|\|?|&&?|;|\n|\$\(|`|\(|\{|\s-(?:exec|execdir|ok|okdir)\s")
+_SHELL_WORD = re.compile(r"(?:[^\s\"']+|\"[^\"]*\"|'[^']*')+")
+_COMMAND_PREFIXES = frozenset("sudo doas env exec time nohup nice command builtin cross-env then do "
+                              "else elif if while until !".split())
+# Programs whose -p is their own ordinary option (parents, preserve, patch, print, port...).
+_P_IS_ORDINARY = frozenset("mkdir cp mv install ln ls tar rsync scp sftp patch diff git find netstat ss "
+                           "lsof ps pgrep pkill nmap ping traceroute read unzip cpio gcc g++ cc clang "
+                           "clang++ make pytest ssh-keygen curl wget".split())
+# Programs whose -p takes a port number.
+_P_IS_A_PORT = frozenset("ssh autossh mosh nc ncat netcat".split())
+_P_HARMLESS_VALUE = re.compile(
+    r"^(?:@[a-z0-9][a-z0-9._~-]*/[a-z0-9._~-]+(?:@[\w.^~<>=*-]+)?"   # a scoped npm package (npx -p)
+    r"|(?:\d{1,3}(?:\.\d{1,3}){3}:)?\d{1,5}(?:-\d{1,5})?:\d{1,5}(?:-\d{1,5})?(?:/(?:tcp|udp|sctp))?"
+    r"|(?:python|pypy|cpython)?\d\.\d{1,2}(?:\.\d{1,3})?"             # a Python version (uvx -p)
+    r"|[a-z][a-z0-9+.-]*://\S*)$", re.I)                              # a web address
+
+
+def _program_of(text, position):
+    """The program that an option at `position` is given to: the first word of its command."""
+    starts = [0]  # where the command starts, one entry for each level of quotes
+    quote = None
+    i = 0
+    while i < position:
+        ch = text[i]
+        if ch == "\\" and quote != "'":
+            i += 2  # an escaped character, quote or not
+            continue
+        if ch == quote:
+            quote = None
+            starts.pop()
+        elif quote is None and ch in "\"'":
+            quote = ch
+            starts.append(i + 1)
+        else:
+            m = _COMMAND_BREAK.match(text, i)
+            if m and m.end() <= position:
+                starts[-1] = m.end()
+                i = m.end()
+                continue
+        i += 1
+    words = _SHELL_WORD.findall(text, starts[-1], position)
+    for index, word in enumerate(words):
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", word):
+            continue  # FOO=bar before the command
+        name = re.split(r"[\\/]", word.strip("\"'"))[-1].lower()
+        if name.endswith(".exe"):
+            name = name[:-4]
+        if name in _COMMAND_PREFIXES:
+            continue
+        if re.match(r"^(?:python[\d.]*|py|pypy3?)$", name) and words[index + 1: index + 2] == ["-m"]:
+            return words[index + 2].lower() if len(words) > index + 2 else ""
+        return name
+    return ""
+
+
+def _redact_p_value(m):
+    """-p VALUE and -pVALUE: a password for mysql, sshpass, docker login and many others."""
+    value = m.group("value")
+    bare = value.strip("\"'")
+    program = _program_of(m.string, m.start())
+    if (program in _P_IS_ORDINARY or _P_HARMLESS_VALUE.match(bare)
+            or (program in _P_IS_A_PORT and re.match(r"^\d{1,5}$", bare))):
+        return m.group(0)
+    return m.group(0)[: m.start("value") - m.start()] + "<redacted>"
+
+
 _REDACTIONS = (
     # "apiKey": "value" inside JSON-looking text
     (re.compile(r'(?i)("[^"\s]*' + _SECRET_WORDS + r'[^"\s]*"\s*:\s*)"(?:[^"\\]|\\.)*"'),
@@ -315,6 +413,11 @@ _REDACTIONS = (
     # ?api_key=... and similar in a URL
     (re.compile(r"(?i)([?&#;][a-z0-9_.-]*(?:key|token|secret|passw|pwd|auth|signature|sig|"
                 r"session|code|credential)[a-z0-9_.-]*=)[^&#\s'\"<>]+"), r"\1<redacted>"),
+    # -H 'X-Token: ...', --header="Any-Name: ..." (curl -sH too): every header's value
+    (re.compile(r"(?<![\w-])(?P<flag>-[A-Za-z]*H|--header)(?P<sep>\s*=\s*|\s*)"
+                r"(?:\"(?P<dq_name>[^\"\s:]+)\s*:(?:[^\"\\]|\\.)*\""
+                r"|'(?P<sq_name>[^'\s:]+)\s*:[^']*'"
+                r"|(?P<bare_name>[^\s\"':]+):(?!//)\S*)"), _redact_header_value),  # not wget -H https://
     # Authorization: Bearer ..., X-API-Key: ...
     (re.compile(r"(?i)\b(authorization|proxy-authorization|x-api-key|api-key|x-auth-token|"
                 r"x-access-token|cookie)(\s*[:=]\s*)(?:(bearer|basic|token|bot)\s+)?"
@@ -326,9 +429,25 @@ _REDACTIONS = (
     (re.compile(r"(?i)(?<![\w-])(--?(?:[a-z0-9][a-z0-9_.-]*?)?" + _SECRET_WORDS +
                 r"[a-z0-9_.-]*)(\s+)(\"[^\"]*\"|'[^']*'|(?!-)[^\s\"']+)"), r"\1\2<redacted>"),
     (re.compile(r"(?<![\w-])(-u|--user)(\s+|=)(\"[^\"]*\"|'[^']*'|[^\s\"']+)"), r"\1\2<redacted>"),
+    # -uuser:password (curl takes it joined too)
+    (re.compile(r"(?<![\w-])-u(\"[^\"\s]*:[^\"]*\"|'[^'\s]*:[^']*'|[^\s\"'=-][^\s\"':]*:\S*)"),
+     "-u<redacted>"),
+    # --pass, -pass (openssl), --db-pass, --passphrase (gpg), -pw (PuTTY)
+    (re.compile(r"(?i)(?<![\w-])(--?(?:[a-z0-9]+[_.-])*(?:pass(?:phrase|code|word|wd|in|out)?|pw))="
+                r"(\"[^\"]*\"|'[^']*'|\S+)"), r"\1=<redacted>"),
+    (re.compile(r"(?i)(?<![\w-])(--?(?:[a-z0-9]+[_.-])*(?:pass(?:phrase|code|word|wd|in|out)?|pw))(\s+)"
+                r"(\"[^\"]*\"|'[^']*'|(?!-)[^\s\"']+)"), r"\1\2<redacted>"),
+    # -p VALUE and -pVALUE (mysql, sshpass, docker login...), unless -p means something else for
+    # the program it's given to (mkdir -p, ssh -p 2222, find -print, npx -p @scope/package)
+    (re.compile(r"(?<![\w-])-p(?:\s+|=)(?P<value>\"[^\"]*\"|'[^']*'|(?!-)[^\s\"']+)"), _redact_p_value),
+    (re.compile(r"(?<![\w-])-p(?!ass|wd?\b)(?P<value>\"[^\"]*\"|'[^']*'|[^\s\"'=-][^\s\"']*)"),
+     _redact_p_value),
     # API_KEY=..., export TOKEN=..., $env:SECRET = "..." (but not a pin such as keyring==24.0)
     (re.compile(r"(?i)(?<![\w$-])((?:export\s+|set\s+|\$env:)?[a-z_][a-z0-9_]*?" + _SECRET_WORDS +
                 r"[a-z0-9_]*)(\s*=(?!=)\s*)(\"[^\"]*\"|'[^']*'|[^\s\"';&|]+)"), r"\1\2<redacted>"),
+    # SSHPASS=..., DB_PASS=...
+    (re.compile(r"(?i)(?<![\w$-])((?:export\s+|set\s+|\$env:)?(?:[a-z_][a-z0-9_]*)?pass)(\s*=(?!=)\s*)"
+                r"(\"[^\"]*\"|'[^']*'|[^\s\"';&|]+)"), r"\1\2<redacted>"),
     # well-known key formats
     (re.compile(r"(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{8,}|sk_(?:live|test)_[A-Za-z0-9]{8,}|"
                 r"rk_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|"
@@ -371,14 +490,40 @@ def _looks_random(token):
     return digits >= 0.2 * len(t) and letters >= 0.2 * len(t)
 
 
+# A key between the slashes of an address or path (https://api.example.org/bot1:KEY/send) is
+# checked on its own, so ordinary words around it can't make the whole run look like words.
+_KEY_PART = re.compile(r"(?<![A-Za-z0-9+=_-])[A-Za-z0-9+_-]{24,}={0,2}(?![A-Za-z0-9+=_-])")
+
+
+def _key_like(part):
+    t = part.rstrip("=")
+    changes = sum(1 for a, b in zip(t, t[1:]) if _char_class(a) != _char_class(b))
+    if changes >= 0.3 * len(t):
+        return True
+    digits = sum(c.isdigit() for c in t)
+    letters = sum(c.isalpha() for c in t)
+    return digits >= 0.2 * len(t) and letters >= 0.2 * len(t)
+
+
+# Some patterns above slow down sharply on long text written to defeat them (100,000 characters
+# took minutes), and nothing is shown longer than a few hundred characters: only the start of a
+# long text is redacted and returned.
+REDACT_LIMIT = 2000
+
+
 def redact(text):
-    """Hide anything in `text` that looks like a credential."""
+    """Hide anything in `text` that looks like a credential. A text over REDACT_LIMIT characters is
+    cut short first, at a space where there is one (so a key isn't cut in two), and ends in "..."."""
     if not text:
         return text or ""
     s = str(text)
+    if len(s) > REDACT_LIMIT:
+        cut = s.rfind(" ", REDACT_LIMIT // 2, REDACT_LIMIT)
+        s = s[:cut if cut > 0 else REDACT_LIMIT] + "..."
     for pattern, replacement in _REDACTIONS:
         s = pattern.sub(replacement, s)
-    return _LONG_RUN.sub(lambda m: "<redacted>" if _looks_random(m.group(0)) else m.group(0), s)
+    s = _LONG_RUN.sub(lambda m: "<redacted>" if _looks_random(m.group(0)) else m.group(0), s)
+    return _KEY_PART.sub(lambda m: "<redacted>" if _key_like(m.group(0)) else m.group(0), s)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1198,11 +1343,11 @@ def _version_list(entries, published, npm):
     return out
 
 
-def previous_settled_version(candidates, flagged, now, npm):
-    """The newest version below `flagged` that is at least 72 hours old and usable."""
+def settled_versions(candidates, flagged, now, npm):
+    """[(version, published)] below `flagged`, at least 72 hours old and usable, newest first."""
     flagged_key = version_key(flagged, npm)
     allow_pre = is_prerelease(flagged, npm)
-    best = None
+    out = []
     for version, when, usable in candidates:
         if not usable or when is None or version_key(version, npm) >= flagged_key:
             continue
@@ -1210,9 +1355,16 @@ def previous_settled_version(candidates, flagged, now, npm):
             continue
         if now - when < timedelta(hours=FRESH_VERSION_HOURS):
             continue
-        if best is None or version_key(version, npm) > version_key(best[0], npm):
-            best = (version, when)
-    return best
+        out.append((version, when))
+    out.sort(key=lambda item: version_key(item[0], npm), reverse=True)
+    return out
+
+
+def previous_settled_version(candidates, flagged, now, npm):
+    """The newest version below `flagged` that is at least 72 hours old and usable (not yet
+    checked against OSV: check_package() does that before suggesting it)."""
+    settled = settled_versions(candidates, flagged, now, npm)
+    return settled[0] if settled else None
 
 
 def npm_lookup(spec, now):
@@ -1257,9 +1409,9 @@ def npm_lookup(spec, now):
     manifest = versions.get(version) if version else None
     if version:
         info["published"] = published.get(version)
-        candidates = _version_list([(v, not (versions[v] or {}).get("deprecated")) for v in versions],
-                                   published, npm=True)
-        info["previous"] = previous_settled_version(candidates, version, now, npm=True)
+        usable = [(v, not (isinstance(m, dict) and m.get("deprecated"))) for v, m in versions.items()]
+        candidates = _version_list(usable, published, npm=True)
+        info["settled"] = settled_versions(candidates, version, now, npm=True)
     if isinstance(manifest, dict):
         _read_npm_manifest(manifest, info)
     if not info.get("repository"):
@@ -1377,11 +1529,13 @@ def pypi_lookup(spec, now):
     _resolve_version(spec, info, [v for v in releases if v in usable], {}, latest, npm=False)
     if published:
         info["first_published"] = min(published.values())
+        info["last_published"] = max(published.values())
+        info["release_days"] = len({when.date() for when in published.values()})
     version = info.get("version")
     if version:
         info["published"] = published.get(version)
         candidates = _version_list(list(usable.items()), published, npm=False)
-        info["previous"] = previous_settled_version(candidates, version, now, npm=False)
+        info["settled"] = settled_versions(candidates, version, now, npm=False)
         files = [f for f in releases.get(version) or [] if isinstance(f, dict)]
         if files and all(f.get("yanked") for f in files):
             info["yanked"] = True
@@ -1415,6 +1569,32 @@ def npm_weekly_downloads(name):
     return value
 
 
+def well_established(ecosystem, reg, downloads, now):
+    """Why the package counts as well established (a phrase for the report), or None.
+
+    npm: first published over a year ago, with 10,000 downloads a week. PyPI has no download
+    counts on the hosts this script contacts, so its release history stands in: first released
+    over two years ago, releases on at least 10 different days, the latest within the past year.
+    """
+    first = reg.get("first_published") if reg else None
+    if not first:
+        return None
+    age = now - first
+    if ecosystem == "npm":
+        if (age >= timedelta(days=ESTABLISHED_NPM_DAYS) and downloads is not None
+                and downloads >= WELL_DOWNLOADED_WEEKLY):
+            return "first published %s ago, with %s downloads last week" % (describe_age(age),
+                                                                          _count(downloads))
+    elif ecosystem == "PyPI":
+        last = reg.get("last_published")
+        days = reg.get("release_days") or 0
+        if (age >= timedelta(days=ESTABLISHED_PYPI_DAYS) and days >= ESTABLISHED_PYPI_RELEASE_DAYS
+                and last and now - last <= timedelta(days=ESTABLISHED_PYPI_RECENT_DAYS)):
+            return "first released %s ago, with releases on %d different days since" % (
+                describe_age(age), days)
+    return None
+
+
 # ---------------------------------------------------------------------------------------------
 # Checking one package
 # ---------------------------------------------------------------------------------------------
@@ -1434,6 +1614,87 @@ def _install_hint(spec, version):
     if spec.ecosystem == "PyPI":
         return "%s==%s" % (spec.name, version)
     return "%s %s" % (spec.name, version)
+
+
+def _join_words(items):
+    items = list(items)
+    return items[0] if len(items) == 1 else "%s and %s" % (", ".join(items[:-1]), items[-1])
+
+
+def _pick_fallback(spec, settled, osv_reachable):
+    """The version WAIT suggests instead of a fresh one: the newest settled earlier version that
+    OSV, asked in this same run, doesn't list as malicious. Malicious ones are passed over."""
+    picked = {"version": None, "published": None, "vulns": [], "skipped": [], "unchecked": None,
+              "more": len(settled) > FALLBACK_CHECKS}
+    for version, when in settled[:FALLBACK_CHECKS]:
+        if not osv_reachable:
+            picked.update(version=version, published=when, unchecked="OSV couldn't be reached")
+            break
+        try:
+            records = osv_query(spec.ecosystem, spec.name, version)
+        except FetchError as err:
+            picked.update(version=version, published=when, unchecked=str(err))
+            break
+        summary = summarize_vulns(records, spec.ecosystem, spec.name, version)
+        bad = [v for v in summary if v["malicious"]]
+        if bad:
+            picked["skipped"].append((version, [v["id"] for v in bad]))
+            continue
+        picked.update(version=version, published=when, vulns=summary)
+        break
+    return picked
+
+
+def _describe_fallback(spec, fresh, picked, fresh_ids, now):
+    """The end of the WAIT line: which earlier version to install instead, and what OSV says about
+    it. Returns (text, details, data). A version OSV lists as malicious is never suggested."""
+    skipped = picked["skipped"]
+    malicious_note = ""
+    if skipped:
+        malicious_note = " OSV lists %s as malicious (%s)." % (
+            _join_words(v for v, _ in skipped), ", ".join(ids[0] for _, ids in skipped))
+    prev = picked["version"]
+    if not prev:
+        if skipped and picked["more"]:
+            return ("there is no safe earlier version among the %d before it: OSV lists them all as "
+                    "malicious (%s)." % (len(skipped), ", ".join(ids[0] for _, ids in skipped)), [], None)
+        if skipped:
+            return "there is no safe earlier version to fall back to." + malicious_note, [], None
+        return "there is no earlier settled version to fall back to.", [], None
+    if skipped:
+        lead = "or install %s, the newest earlier version not known to be malicious" % prev
+    else:
+        lead = "or install the previous version, %s" % prev
+    text = "%s (published %s ago): %s.%s" % (lead, describe_age(now - picked["published"]),
+                                            _install_hint(spec, prev), malicious_note)
+    details = []
+    vulns = picked["vulns"]
+    fixed = [v for v in vulns if not set(v["ids"]) & fresh_ids]
+    if picked["unchecked"]:
+        reason = "" if picked["unchecked"] == "OSV couldn't be reached" else " (%s)" % picked["unchecked"]
+        text += " OSV couldn't be checked for %s%s, so check it before installing it." % (prev, reason)
+    elif vulns:
+        top = vulns[0]["severity"]
+        if len(vulns) == 1:
+            text += " %s has a known vulnerability%s, which %s %s." % (
+                prev, " (%s)" % top if top else "", fresh, "fixes" if fixed else "doesn't fix")
+        else:
+            if len(fixed) == len(vulns):
+                which = "fixes all of them"
+            elif not fixed:
+                which = "fixes none of them"
+            else:
+                which = "fixes %d of them" % len(fixed)
+            text += " %s has %d known vulnerabilities%s; %s %s." % (
+                prev, len(vulns), " (highest: %s)" % top if top else "", fresh, which)
+        details = [_vuln_line(v) for v in vulns]
+    else:
+        text += " OSV lists nothing against %s." % prev
+    data = {"version": prev, "published": picked["published"].isoformat(),
+            "checked_against_osv": not picked["unchecked"],
+            "vulnerabilities": [v["id"] for v in vulns],
+            "fixed_by_this_release": [v["id"] for v in fixed]}
+    return text, details, data
 
 
 def check_package(spec, offline=False, now=None):
@@ -1462,7 +1723,6 @@ def check_package(spec, offline=False, now=None):
     else:
         result["skipped"].append("registry checks (only npm and PyPI packages get them; this "
                                  "one was checked against OSV only)")
-    result["registry"] = _registry_for_json(reg)
 
     version = spec.version
     if reg and reg.get("status") == "ok":
@@ -1484,31 +1744,33 @@ def check_package(spec, offline=False, now=None):
             downloads_error = str(err)
     if downloads is not None and reg is not None:
         reg["weekly_downloads"] = downloads
-        result["registry"]["weekly_downloads"] = downloads
 
     # 2. OSV: malicious packages and known vulnerabilities. A package the registry no longer has
-    # (removed packages are often the malicious ones) is looked up by name alone.
+    # (removed packages are often the malicious ones) is looked up by name alone. An exact version
+    # the registry no longer lists is still looked up by that version: hijacked releases are
+    # removed from the registry, yet they stay installed wherever they were installed.
     osv_vulns, osv_error = None, None
-    name_only = False
     status = reg.get("status") if reg else None
+    if status in ("not_found", "security_placeholder"):
+        query_version = None
+    elif status == "ok":
+        query_version = spec.version if reg.get("version_missing") else version
+    else:
+        query_version = spec.version
+    name_only = not query_version
     if offline:
+        name_only = False
         result["skipped"].append("OSV (known malicious packages and vulnerabilities)")
     else:
-        if status in ("not_found", "security_placeholder"):
-            query_version = None
-        elif status == "ok":
-            query_version = None if reg.get("version_missing") else version
-        else:
-            query_version = spec.version
-        name_only = not query_version
         try:
             osv_vulns = osv_query(spec.ecosystem, spec.name, query_version)
             result["checked"].append("OSV")
         except FetchError as err:
             osv_error = str(err)
+    if result["version"] is None and query_version:
+        result["version"] = query_version  # gone from the registry, but OSV knows this version
 
-    summarized = summarize_vulns(osv_vulns or [], spec.ecosystem, spec.name,
-                                 None if name_only else version)
+    summarized = summarize_vulns(osv_vulns or [], spec.ecosystem, spec.name, query_version)
     malicious = [v for v in summarized if v["malicious"]]
     vulnerable = [v for v in summarized if not v["malicious"]]
     result["vulnerabilities"] = summarized
@@ -1524,11 +1786,12 @@ def check_package(spec, offline=False, now=None):
                 "Some versions of this package were malicious (%s: %s). This check couldn't tell "
                 "which version you'd get: pin a version and check it again." % (ids, about)))
         else:
-            findings.append(_finding(
-                STOP, "malicious",
-                "Known malicious package (%s: %s). Do not install it. If it is already installed, "
-                "stop: don't uninstall it or change keys from this computer. Disconnect it from "
-                "the network, then follow references/if-you-find-something.md." % (ids, about)))
+            if name_only or all(v["affects_all_versions"] for v in malicious):
+                what = "Known malicious package"
+            else:
+                what = "Version %s is known to be malicious" % query_version
+            findings.append(_finding(STOP, "malicious", "%s (%s: %s). %s"
+                                     % (what, ids, about, STOP_FOOTER)))
     if osv_error:
         findings.append(_finding(COULDNT, "osv_failed",
                                  "Couldn't check OSV for known malicious or vulnerable versions: %s."
@@ -1538,10 +1801,7 @@ def check_package(spec, offline=False, now=None):
         findings.append(_finding(
             STOP, "npm_security_placeholder",
             "npm has replaced this package with a security placeholder, which it does after "
-            "removing malicious code. Do not install it, and distrust whatever told you to. If an "
-            "earlier version is already installed, stop: don't uninstall it or change keys from "
-            "this computer. Disconnect it from the network, then follow "
-            "references/if-you-find-something.md."))
+            "removing malicious code, so distrust whatever told you to install it. %s" % STOP_FOOTER))
     elif reg and reg.get("status") == "not_found":
         if reg.get("unpublished"):
             where = "lists it as removed (unpublished %s)" % reg["unpublished"]
@@ -1561,6 +1821,10 @@ def check_package(spec, offline=False, now=None):
         findings.append(_finding(COULDNT, "registry_failed",
                                  "Couldn't read the %s registry: %s. Publish dates, install scripts "
                                  "and deprecation weren't checked." % (registry_name, reg["error"])))
+    elif reg and reg.get("version_missing") and malicious and not name_only:
+        findings.append(_finding(NOTE, "version_missing",
+                                 "%s no longer lists %s (the latest is %s)."
+                                 % (registry_name, query_version, reg.get("latest") or "unknown")))
     elif reg and reg.get("version_missing"):
         findings.append(_finding(REVIEW, "version_missing",
                                  "%s has no version matching %s (the latest is %s). Check the "
@@ -1576,21 +1840,25 @@ def check_package(spec, offline=False, now=None):
         age = now - reg["published"]
         if age < timedelta(hours=FRESH_VERSION_HOURS):
             until = reg["published"] + timedelta(hours=FRESH_VERSION_HOURS)
-            prev = reg.get("previous")
-            if prev:
-                fallback = "or install the previous version, %s (published %s ago): %s" % (
-                    prev[0], describe_age(now - prev[1]), _install_hint(spec, prev[0]))
-            else:
-                fallback = "there is no earlier settled version to fall back to"
+            # The earlier version suggested instead goes through OSV too, now.
+            picked = _pick_fallback(spec, reg.get("settled") or [], osv_error is None)
+            fresh_ids = {i for v in summarized for i in v["ids"]}
+            fallback, details, previous = _describe_fallback(spec, version, picked, fresh_ids, now)
+            reg["previous"] = (picked["version"], picked["published"]) if picked["version"] else None
             which = "The latest version, %s," % version if not spec.version else "Version %s" % version
             findings.append(_finding(
                 WAIT, "fresh_version",
                 "%s was published %s ago. Fresh releases are how hijacked versions spread: wait "
-                "until %s (72 hours after release), %s." % (which, describe_age(age),
-                                                            until.strftime("%Y-%m-%d %H:%M UTC"),
-                                                            fallback),
-                published=reg["published"].isoformat(),
-                previous=({"version": prev[0], "published": prev[1].isoformat()} if prev else None)))
+                "until %s (72 hours after release), %s" % (which, describe_age(age),
+                                                           until.strftime("%Y-%m-%d %H:%M UTC"),
+                                                           fallback),
+                details=details, published=reg["published"].isoformat(), previous=previous,
+                skipped_malicious=[{"version": v, "ids": ids} for v, ids in picked["skipped"]]))
+            if picked["unchecked"] and osv_error is None:
+                findings.append(_finding(
+                    COULDNT, "fallback_unchecked",
+                    "Couldn't check the earlier version the WAIT suggests, %s, against OSV: %s."
+                    % (picked["version"], picked["unchecked"])))
 
     first = reg.get("first_published") if registry_ok else None
     package_age = now - first if first else None
@@ -1611,6 +1879,7 @@ def check_package(spec, offline=False, now=None):
     if lookalike:
         popular, how = lookalike["popular"], lookalike["how"]
         well_downloaded = downloads is not None and downloads >= WELL_DOWNLOADED_WEEKLY
+        established = well_established(spec.ecosystem, reg, downloads, now) if registry_ok else None
         if package_age is not None and package_age < timedelta(days=LOOKALIKE_NEW_DAYS) and not \
                 well_downloaded:
             findings.append(_finding(
@@ -1618,6 +1887,11 @@ def check_package(spec, offline=False, now=None):
                 'Looks like an imitation of "%s" (%s), and it is only %s old. Do not install it; '
                 'if you meant %s, install that by its exact name.'
                 % (popular, how, describe_age(package_age), popular), popular=popular, how=how))
+        elif established:
+            findings.append(_finding(
+                NOTE, "lookalike_established",
+                'The name is close to the popular "%s" (%s), but this package is well established: '
+                '%s.' % (popular, how, established), popular=popular, how=how))
         elif registry_ok and package_age is not None:
             findings.append(_finding(
                 REVIEW, "lookalike",
@@ -1666,7 +1940,7 @@ def check_package(spec, offline=False, now=None):
         findings.append(_finding(
             REVIEW, "vulnerable",
             "%d known vulnerabilit%s in %s%s.%s" % (
-                len(vulnerable), "y" if len(vulnerable) == 1 else "ies", version or "this version",
+                len(vulnerable), "y" if len(vulnerable) == 1 else "ies", query_version or "this version",
                 " (highest: %s)" % top if top else "", advice),
             details=[_vuln_line(v) for v in vulnerable]))
     elif vulnerable and name_only and osv_vulns is not None:
@@ -1705,7 +1979,7 @@ def check_package(spec, offline=False, now=None):
         elif not vulnerable:
             findings.append(_finding(OK, "osv_clean",
                                      "Not on OSV's list of malicious packages; no known "
-                                     "vulnerabilities in %s." % (version or "this version")))
+                                     "vulnerabilities in %s." % (query_version or "this version")))
         else:
             findings.append(_finding(OK, "osv_not_malicious", "Not on OSV's list of malicious packages."))
     if registry_ok and version:
@@ -1732,6 +2006,7 @@ def check_package(spec, offline=False, now=None):
                                                    "scripts, deprecation)" % registry_name
                                                    if registry_name else "")))
 
+    result["registry"] = _registry_for_json(reg)
     result["verdict"] = max((f["level"] for f in findings), key=lambda lv: RANK[lv], default=OK)
     if RANK[result["verdict"]] == 0:
         result["verdict"] = OK
@@ -1766,6 +2041,8 @@ def _registry_for_json(reg):
         return None
     out = {}
     for key, value in reg.items():
+        if key == "settled":
+            continue  # earlier versions not yet checked against OSV: never shown as a suggestion
         if isinstance(value, datetime):
             out[key] = value.isoformat()
         elif key == "previous" and value:
@@ -1787,9 +2064,37 @@ class LockfileError(ValueError):
     pass
 
 
+class UnsupportedLockfile(LockfileError):
+    """A file this script has no reader for."""
+
+
 def _read_file(path, limit=MAX_LOCKFILE_BYTES):
+    """The text of a regular file. A pipe, device or folder is never opened: reading one could hang."""
+    name = str(path)
     try:
-        with open(str(path), "rb") as handle:
+        mode = os.stat(name).st_mode
+    except (OSError, ValueError) as err:
+        raise LockfileError("couldn't read %s: %s" % (path, getattr(err, "strerror", None) or err))
+    if stat.S_ISDIR(mode):
+        raise LockfileError("%s is a folder: give the path of the lockfile inside it" % path)
+    if not stat.S_ISREG(mode):
+        raise LockfileError("%s isn't a regular file (it's a pipe or a device), so it wasn't opened"
+                            % path)
+    flags = (os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+             | getattr(os, "O_NOCTTY", 0))
+    try:
+        fd = os.open(name, flags)
+    except OSError as err:
+        raise LockfileError("couldn't read %s: %s" % (path, err.strerror or err))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):  # swapped since it was looked at
+            raise LockfileError("%s isn't a regular file, so it wasn't read" % path)
+        handle = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    try:
+        with handle:
             data = handle.read(limit + 1)
     except OSError as err:
         raise LockfileError("couldn't read %s: %s" % (path, err.strerror or err))
@@ -1802,7 +2107,7 @@ def lockfile_kind(path, text):
     name = Path(path).name.lower()
     by_name = {"package-lock.json": "npm", "npm-shrinkwrap.json": "npm", "pnpm-lock.yaml": "pnpm",
                "yarn.lock": "yarn", "uv.lock": "uv", "poetry.lock": "poetry",
-               "pipfile.lock": "pipfile"}
+               "pipfile.lock": "pipfile", "composer.lock": "composer"}
     if name in by_name:
         return by_name[name]
     head = text[:4000]
@@ -1816,24 +2121,51 @@ def lockfile_kind(path, text):
         return "yarn"
     if "[[package]]" in text:
         return "uv" if re.search(r"(?m)^source\s*=\s*\{", text) else "poetry"
+    if '"content-hash"' in head and '"packages"' in text:
+        return "composer"
     if '"_meta"' in head and '"default"' in text:
         return "pipfile"
     return None
+
+
+def _load_json(text):
+    try:
+        return json.loads(text)
+    except RecursionError:
+        raise LockfileError("it's nested too deeply to read")
+    except ValueError:
+        raise LockfileError("not valid JSON")
 
 
 def _npm_version_ok(version):
     return bool(_SEMVER_RE.match(str(version or "")))
 
 
-def parse_package_lock(text):
-    try:
-        doc = json.loads(text)
-    except ValueError:
-        raise LockfileError("not valid JSON")
+def _text_or_none(value):
+    """`value` if it is text, None if it is missing or empty; raises TypeError for anything else."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise TypeError("not text")
+    return value
+
+
+def parse_package_lock(text, unreadable=None):
+    """npm's package-lock.json or npm-shrinkwrap.json. Entries in an unexpected form are added to
+    `unreadable` (a list), not checked."""
+    doc = _load_json(text)
+    if not isinstance(doc, dict):
+        raise LockfileError("it isn't a JSON object, as a package-lock.json is")
+    unreadable = unreadable if unreadable is not None else []
     packages, skipped = [], 0
-    if isinstance(doc.get("packages"), dict):
+    if "packages" in doc:
+        if not isinstance(doc["packages"], dict):
+            raise LockfileError('its "packages" aren\'t in the form npm writes')
         for key, info in doc["packages"].items():
-            if not key or not isinstance(info, dict):
+            if not key:
+                continue  # the project itself
+            if not isinstance(info, dict):
+                unreadable.append(key)
                 continue
             if info.get("link"):
                 skipped += 1
@@ -1841,33 +2173,52 @@ def parse_package_lock(text):
             if "node_modules/" not in key:
                 skipped += 1  # one of the project's own workspace folders
                 continue
-            name = info.get("name") or key.rsplit("node_modules/", 1)[-1]
-            version = info.get("version")
+            try:
+                name = _text_or_none(info.get("name")) or key.rsplit("node_modules/", 1)[-1]
+                version = _text_or_none(info.get("version"))
+            except TypeError:
+                unreadable.append(key)
+                continue
             if _npm_version_ok(version):
                 packages.append(("npm", name, version))
             else:
                 skipped += 1
         return packages, skipped
 
-    def walk(deps):
-        count = 0
-        for name, info in (deps or {}).items():
-            if not isinstance(info, dict):
-                continue
-            version = str(info.get("version") or "")
-            if version.startswith("npm:"):
-                alias = version[4:]
-                at = alias.rfind("@")
-                if at > 0:
-                    name, version = alias[:at], alias[at + 1:]
-            if _npm_version_ok(version):
-                packages.append(("npm", name, version))
-            else:
-                count += 1
-            count += walk(info.get("dependencies"))
-        return count
-
-    skipped = walk(doc.get("dependencies"))
+    deps = doc.get("dependencies")
+    if deps is None:
+        return packages, skipped
+    if not isinstance(deps, dict):
+        raise LockfileError('its "dependencies" aren\'t in the form npm writes')
+    stack = [iter(deps.items())]  # walked without recursion: the nesting can be deep
+    while stack:
+        try:
+            name, info = next(stack[-1])
+        except StopIteration:
+            stack.pop()
+            continue
+        if not isinstance(info, dict):
+            unreadable.append(name)
+            continue
+        try:
+            version = _text_or_none(info.get("version")) or ""
+        except TypeError:
+            unreadable.append(name)
+            continue
+        if version.startswith("npm:"):
+            alias = version[4:]
+            at = alias.rfind("@")
+            if at > 0:
+                name, version = alias[:at], alias[at + 1:]
+        if _npm_version_ok(version):
+            packages.append(("npm", name, version))
+        else:
+            skipped += 1
+        nested = info.get("dependencies")
+        if isinstance(nested, dict):
+            stack.append(iter(nested.items()))
+        elif nested is not None:
+            unreadable.append(name)
     return packages, skipped
 
 
@@ -1958,13 +2309,69 @@ def parse_yarn_lock(text):
     return packages, skipped
 
 
-def parse_requirements(path, seen=None, depth=0):
-    """== pins from a requirements file (following -r includes). Returns (packages, skipped, notes)."""
+_INCLUDE_RE = re.compile(r"^(?:(?:-r|-c)\s*|(?:--requirement|--constraint)(?:\s*=\s*|\s+))"
+                         r"(?P<target>\S.*)$")
+
+
+def _include_target(text):
+    text = text.strip()
+    if len(text) > 1 and text[0] in "\"'" and text[-1] == text[0]:
+        return text[1:-1]
+    return text.split()[0]
+
+
+def _inside(path, folder):
+    return path == folder or folder in path.parents
+
+
+def _include_problem(including, target, root, depth):
+    """Why an -r or -c include isn't read: (code, text), or None when it can be.
+
+    Only regular files inside the lockfile's own folder (or below it) are read: an include could
+    otherwise point at a pipe or device that never ends (-r /dev/stdin), or a file anywhere.
+    """
+    shown = clean(redact(target), 120)
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", target):
+        return ("include_not_followed", "didn't follow the include %s: it's a web address, and this "
+                                        "script reads only local files" % shown)
+    if depth >= MAX_INCLUDE_DEPTH:
+        return ("include_not_followed", "didn't follow the include %s: includes nest more than %d deep"
+                % (shown, MAX_INCLUDE_DEPTH))
+    candidate = Path(os.path.normpath(os.path.join(str(including.parent), target)))
+    if not _inside(candidate, root):  # decided on the path alone, before touching the file
+        return ("include_not_followed", "didn't follow the include %s: it's outside the lockfile's "
+                                        "folder (check that file with its own --lockfile)" % shown)
+    try:
+        mode = os.stat(str(candidate)).st_mode
+    except (OSError, ValueError):
+        return ("include_missing", "couldn't find the included file %s" % shown)
+    try:
+        inside = _inside(candidate.resolve(), root.resolve())
+    except (OSError, RuntimeError):  # RuntimeError: a symlink loop, on older Pythons
+        inside = False
+    if not inside:
+        return ("include_not_followed", "didn't follow the include %s: it links outside the "
+                                        "lockfile's folder" % shown)
+    if not stat.S_ISREG(mode):
+        return ("include_not_followed", "didn't follow the include %s: it isn't a regular file" % shown)
+    return None
+
+
+def parse_requirements(path, seen=None, depth=0, root=None):
+    """== pins from a requirements file, following -r and -c includes inside the lockfile's folder.
+
+    Returns (packages, skipped, notes); each note is (code, text) about something not checked.
+    """
+    path = Path(os.path.normpath(os.path.abspath(str(path))))
+    root = root if root is not None else path.parent
     seen = seen if seen is not None else set()
-    resolved = Path(path).resolve()
-    if resolved in seen or depth > 10:
+    try:
+        key = path.resolve()
+    except (OSError, RuntimeError):
+        key = path
+    if key in seen:
         return [], 0, []
-    seen.add(resolved)
+    seen.add(key)
     text = _read_file(path)
     packages, skipped, notes = [], 0, []
     logical = []
@@ -1982,19 +2389,25 @@ def parse_requirements(path, seen=None, depth=0):
         line = re.sub(r"(^|\s)#.*$", "", line).strip()
         if not line:
             continue
-        include = re.match(r"^(?:-r|--requirement)(?:\s+|=)(\S+)", line)
+        include = _INCLUDE_RE.match(line)
         if include:
-            target = Path(path).parent / include.group(1)
-            if target.exists():
-                more, more_skipped, more_notes = parse_requirements(target, seen, depth + 1)
-                packages += more
-                skipped += more_skipped
-                notes += more_notes
-            else:
-                notes.append("couldn't find the included file %s" % include.group(1))
+            target = _include_target(include.group("target"))
+            problem = _include_problem(path, target, root, depth)
+            if problem:
+                notes.append(problem)
+                continue
+            try:
+                more, more_skipped, more_notes = parse_requirements(
+                    os.path.join(str(path.parent), target), seen, depth + 1, root)
+            except LockfileError as err:
+                notes.append(("include_not_followed", str(err)))
+                continue
+            packages += more
+            skipped += more_skipped
+            notes += more_notes
             continue
         if line.startswith("-"):
-            continue  # options such as --index-url, -c, -e
+            continue  # options such as --index-url, -e
         line = re.sub(r"\s--hash[=\s]\S+", "", line)
         m = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^\]]*\])?\s*===?\s*([0-9A-Za-z.!+_-]+)\s*"
                      r"(?:;.*)?$", line)
@@ -2006,12 +2419,17 @@ def parse_requirements(path, seen=None, depth=0):
 
 
 def _toml_packages(text):
+    """(name, version, source) for each [[package]]. An entry that can't be read (not a table, or a
+    name or version that isn't text) comes back as (None, None, False), for the caller to count."""
     if tomllib is not None:
         try:
             data = tomllib.loads(text)
-            return [(p.get("name"), p.get("version"), p.get("source"))
-                    for p in data.get("package") or [] if isinstance(p, dict)]
-        except Exception:  # fall back to the simple reader below
+            entries = data.get("package") or []
+            if not isinstance(entries, list):
+                raise TypeError("not a list of packages")
+            return [(p.get("name"), p.get("version"), p.get("source")) if isinstance(p, dict)
+                    else (None, None, False) for p in entries]
+        except Exception:  # anything odd (even nesting too deep): the simple reader below
             pass
     return _toml_packages_simple(text)
 
@@ -2021,6 +2439,10 @@ def _toml_packages_simple(text):
     out = []
     for block in re.split(r"(?m)^\[\[package\]\]\s*$", text)[1:]:
         block = re.split(r"(?m)^\[(?!package\.)(?!\[package\.)", block)[0]
+        if any(re.search(r"(?m)^%s[ \t]*=[ \t]*(?![ \t\"'])" % key, block)
+               for key in ("name", "version")):
+            out.append((None, None, False))  # name = 5: not text, so not something to guess at
+            continue
         name = re.search(r'(?m)^name\s*=\s*"([^"]*)"', block)
         version = re.search(r'(?m)^version\s*=\s*"([^"]*)"', block)
         source = None
@@ -2034,9 +2456,19 @@ def _toml_packages_simple(text):
     return out
 
 
-def parse_uv_or_poetry_lock(text):
+def parse_uv_or_poetry_lock(text, unreadable=None):
+    """uv.lock or poetry.lock. Entries in an unexpected form are added to `unreadable` (a list)."""
+    unreadable = unreadable if unreadable is not None else []
     packages, skipped = [], 0
     for name, version, source in _toml_packages(text):
+        try:
+            name, version = _text_or_none(name), _text_or_none(version)
+        except TypeError:
+            unreadable.append(name if isinstance(name, str) else "a [[package]] entry")
+            continue
+        if source is False:
+            unreadable.append("a [[package]] entry")
+            continue
         if not name or not version:
             skipped += 1
             continue
@@ -2050,29 +2482,87 @@ def parse_uv_or_poetry_lock(text):
     return packages, skipped
 
 
-def parse_pipfile_lock(text):
-    try:
-        doc = json.loads(text)
-    except ValueError:
-        raise LockfileError("not valid JSON")
+def parse_pipfile_lock(text, unreadable=None):
+    """Pipfile.lock. Entries in an unexpected form are added to `unreadable` (a list)."""
+    doc = _load_json(text)
+    if not isinstance(doc, dict):
+        raise LockfileError("it isn't a JSON object, as a Pipfile.lock is")
+    unreadable = unreadable if unreadable is not None else []
     packages, skipped = [], 0
     for section in ("default", "develop"):
-        for name, info in (doc.get(section) or {}).items():
-            version = str((info or {}).get("version") or "") if isinstance(info, dict) else ""
+        entries = doc.get(section)
+        if not entries:
+            continue
+        if not isinstance(entries, dict):
+            unreadable.append(section)
+            continue
+        for name, info in entries.items():
+            if not isinstance(info, dict):
+                unreadable.append(name)
+                continue
+            try:
+                version = _text_or_none(info.get("version")) or ""
+            except TypeError:
+                unreadable.append(name)
+                continue
             if version.startswith("=="):
                 packages.append(("PyPI", name, version[2:]))
             else:
-                skipped += 1
+                skipped += 1  # git, a local folder, an editable install
+    return packages, skipped
+
+
+def parse_composer_lock(text, unreadable=None):
+    """composer.lock: packages[] and packages-dev[], checked as Packagist packages (like composer:).
+    Entries in an unexpected form are added to `unreadable` (a list)."""
+    doc = _load_json(text)
+    if not isinstance(doc, dict):
+        raise LockfileError("it isn't a JSON object, as a composer.lock is")
+    unreadable = unreadable if unreadable is not None else []
+    packages, skipped = [], 0
+    for section in ("packages", "packages-dev"):
+        entries = doc.get(section)
+        if entries is None:
+            continue
+        if not isinstance(entries, list):
+            raise LockfileError('its "%s" aren\'t in the form Composer writes' % section)
+        for index, entry in enumerate(entries):
+            where = "%s[%d]" % (section, index)
+            try:
+                if not isinstance(entry, dict):
+                    raise TypeError("not an object")
+                name, version = _text_or_none(entry.get("name")), _text_or_none(entry.get("version"))
+            except TypeError:
+                unreadable.append(where)
+                continue
+            if not name or not version:
+                unreadable.append(name or where)
+                continue
+            dist = entry.get("dist") if isinstance(entry.get("dist"), dict) else {}
+            source = entry.get("source") if isinstance(entry.get("source"), dict) else {}
+            if "path" in (dist.get("type"), source.get("type")):
+                skipped += 1  # a local folder
+                continue
+            version = version.strip()
+            if version[:1] in ("v", "V") and version[1:2].isdigit():
+                version = version[1:]
+            if version.startswith("dev-") or version.endswith("-dev") or not version[:1].isdigit():
+                skipped += 1  # a branch, not a release
+                continue
+            packages.append(("Packagist", name.strip(), version))
     return packages, skipped
 
 
 def parse_lockfile(path):
-    """(kind, [(ecosystem, name, version)], skipped count, notes) for one lockfile."""
+    """(kind, [(ecosystem, name, version)], skipped count, notes) for one lockfile.
+
+    Each note is (code, text): something in the file that wasn't checked.
+    """
     text = _read_file(path)
     kind = lockfile_kind(path, text)
-    notes = []
+    notes, unreadable = [], []
     if kind == "npm":
-        packages, skipped = parse_package_lock(text)
+        packages, skipped = parse_package_lock(text, unreadable)
     elif kind == "pnpm":
         packages, skipped = parse_pnpm_lock(text)
     elif kind == "yarn":
@@ -2080,18 +2570,29 @@ def parse_lockfile(path):
     elif kind == "requirements":
         packages, skipped, notes = parse_requirements(path)
     elif kind in ("uv", "poetry"):
-        packages, skipped = parse_uv_or_poetry_lock(text)
+        packages, skipped = parse_uv_or_poetry_lock(text, unreadable)
     elif kind == "pipfile":
-        packages, skipped = parse_pipfile_lock(text)
+        packages, skipped = parse_pipfile_lock(text, unreadable)
+    elif kind == "composer":
+        packages, skipped = parse_composer_lock(text, unreadable)
     else:
-        raise LockfileError("%s isn't a lockfile this script can read" % Path(path).name)
+        raise UnsupportedLockfile("%s isn't a lockfile this script can read" % Path(path).name)
     unique = []
     seen = set()
     for eco, name, version in packages:
+        if not (isinstance(name, str) and name and isinstance(version, str) and version):
+            unreadable.append(name)
+            continue
         key = (eco, normalize_name(eco, name), version)
         if key not in seen:
             seen.add(key)
             unique.append((eco, name, version))
+    if unreadable:
+        count = len(unreadable)
+        notes.append(("entries_unreadable",
+                      "%d entr%s in it couldn't be read (not in the form its tool writes), so %s "
+                      "checked" % (count, "y" if count == 1 else "ies",
+                                   "it wasn't" if count == 1 else "they weren't")))
     return kind, unique, skipped, notes
 
 
@@ -2101,13 +2602,20 @@ def check_lockfile(path, offline=False, show_all=False):
     findings = result["findings"]
     try:
         kind, packages, skipped, notes = parse_lockfile(path)
+    except UnsupportedLockfile as err:
+        findings.append(_finding(
+            COULDNT, "lockfile_unsupported",
+            "Couldn't read the lockfile: %s. It reads %s. Check its direct dependencies by name with "
+            "their prefix instead (for example `composer:vendor/name`)." % (err, LOCKFILES_READ)))
+        result["verdict"] = COULDNT
+        return result
     except LockfileError as err:
         findings.append(_finding(COULDNT, "lockfile_unreadable", "Couldn't read the lockfile: %s." % err))
         result["verdict"] = COULDNT
         return result
     result.update({"kind": kind, "packages": len(packages), "skipped_entries": skipped})
-    for note in notes:
-        findings.append(_finding(COULDNT, "include_missing", _capital(note) + "."))
+    for code, note in notes:
+        findings.append(_finding(COULDNT, code, _capital(note) + "."))
     if skipped:
         findings.append(_finding(NOTE, "entries_skipped",
                                  "%d entr%s not checked: not pinned to one version, or not from "
@@ -2173,10 +2681,9 @@ def check_lockfile(path, offline=False, show_all=False):
     for bad in result["malicious"]:
         findings.append(_finding(
             STOP, "malicious",
-            "%s %s is a known malicious package (%s: %s). Do not install from this lockfile. If "
-            "it is already installed, stop: don't uninstall it or change keys from this computer. "
-            "Disconnect it from the network, then follow references/if-you-find-something.md."
-            % (bad["name"], bad["version"], ", ".join(bad["ids"][:3]), bad["summary"] or "no summary")))
+            "%s %s is a known malicious package (%s: %s). %s"
+            % (bad["name"], bad["version"], ", ".join(bad["ids"][:3]), bad["summary"] or "no summary",
+               STOP_FOOTER)))
     vulnerable = sorted(result["vulnerable"],
                         key=lambda v: (-SEVERITY_ORDER[v["severity"]], v["name"].lower()))
     result["vulnerable"] = vulnerable
@@ -2332,15 +2839,52 @@ def _prepare_output():
             pass
 
 
+def _unfinished(err):
+    """The finding for one check that stopped on something unexpected (never a traceback)."""
+    return _finding(COULDNT, "unexpected_error",
+                    "Couldn't finish checking this: it stopped on an unexpected problem (%s)."
+                    % err.__class__.__name__)
+
+
 def main(argv=None):
+    """Run the checks. Anything unexpected ends in one calm line and exit code 3, not a traceback."""
     _prepare_output()
+    wants = {"json": False}
+    try:
+        return _main(argv, wants)
+    except KeyboardInterrupt:
+        problem = "the check was interrupted before it finished"
+    except Exception as err:
+        problem = ("the check stopped on an unexpected problem (%s) and didn't finish"
+                   % err.__class__.__name__)
+    line = "%s: %s." % (COULDNT, problem)
+    try:
+        if wants["json"]:
+            sys.stdout.write(json.dumps({"tool": TOOL, "version": "1.0", "verdict": COULDNT,
+                                         "exit_code": EXIT_CODES[COULDNT], "summary": line,
+                                         "results": []}, indent=2) + "\n")
+        else:
+            sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+    except Exception:  # nowhere left to say it: the exit code still does
+        pass
+    return EXIT_CODES[COULDNT]
+
+
+def _main(argv, wants):
     args = build_parser().parse_args(argv)
+    wants["json"] = args.json
     if not args.packages and not args.lockfile:
         build_parser().error("give at least one package (e.g. npm:express@4.21.2) or --lockfile")
     now = utcnow()
     results = []
     for path in args.lockfile:
-        results.append(check_lockfile(path, offline=args.offline, show_all=args.all))
+        try:
+            results.append(check_lockfile(path, offline=args.offline, show_all=args.all))
+        except Exception as err:  # one broken check mustn't hide what the others found
+            results.append({"lockfile": str(path), "findings": [_unfinished(err)], "packages": 0,
+                            "skipped_entries": 0, "malicious": [], "vulnerable": [], "checked": [],
+                            "skipped": [], "verdict": COULDNT})
     for text in args.packages:
         try:
             spec = parse_spec(text, args.ecosystem)
@@ -2350,7 +2894,12 @@ def main(argv=None):
                                                   "Couldn't understand this: %s." % err)],
                             "checked": [], "skipped": [], "verdict": COULDNT, "version": None})
             continue
-        results.append(check_package(spec, offline=args.offline, now=now))
+        try:
+            results.append(check_package(spec, offline=args.offline, now=now))
+        except Exception as err:
+            results.append({"spec": spec.as_dict(), "label": spec.label, "findings": [_unfinished(err)],
+                            "checked": [], "skipped": [], "vulnerabilities": [], "registry": None,
+                            "verdict": COULDNT, "version": spec.version})
     verdict, code, line = overall(results)
     report = {"tool": TOOL, "version": "1.0", "generated": now.isoformat(), "offline": args.offline,
               "verdict": verdict, "exit_code": code, "summary": line, "results": results}

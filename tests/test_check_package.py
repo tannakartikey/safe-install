@@ -4,6 +4,10 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+import random
+import string
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
@@ -15,6 +19,10 @@ cp = load_script("check_package")
 OSV_QUERY = cp.OSV_QUERY_URL
 OSV_BATCH = cp.OSV_BATCH_URL
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
+PACKAGE_FIXTURES = FIXTURES / "package"
+FOOTER = ("Don't install or run it. If it's already here, change nothing and tell the person: "
+          "their steps are in references/if-you-find-something.md (they disconnect this computer "
+          "first, then change keys from another device).")
 
 
 def iso(when):
@@ -75,6 +83,55 @@ def run_main(argv):
     with contextlib.redirect_stdout(out):
         code = cp.main(argv)
     return code, out.getvalue()
+
+
+def osv_by_version(table):
+    """An OSV /v1/query fake: {(name, version or None): answer or exception}. Others have none."""
+    def answer(url, body):
+        value = table.get((body["package"]["name"], body.get("version")), {})
+        if isinstance(value, BaseException):
+            raise value
+        return value
+    return answer
+
+
+def mal_record(name, vuln_id, ecosystem="npm"):
+    return {"id": vuln_id, "summary": "Malicious code in %s (%s)" % (name, ecosystem),
+            "affected": [{"package": {"ecosystem": ecosystem, "name": name}, "versions": ["1.1.0"]}]}
+
+
+def hole_record(name, vuln_id, severity, fixed=None):
+    events = [{"introduced": "0"}] + ([{"fixed": fixed}] if fixed else [])
+    return {"id": vuln_id, "summary": "Prototype pollution",
+            "database_specific": {"severity": severity},
+            "affected": [{"package": {"ecosystem": "npm", "name": name},
+                          "ranges": [{"type": "SEMVER", "events": events}]}]}
+
+
+def made_up(seed, length=16):
+    """A secret-shaped value, made up at run time so that none is stored in this file."""
+    rnd = random.Random(seed)
+    return "".join(rnd.choice(string.ascii_letters + string.digits) for _ in range(length))
+
+
+def finishes(test, target, seconds=10):
+    """Run target() in a thread and fail the test, rather than hang, if it doesn't return."""
+    box = {}
+
+    def run():
+        try:
+            box["value"] = target()
+        except BaseException as err:  # handed back to the test below
+            box["error"] = err
+
+    thread = threading.Thread(target=run)
+    thread.daemon = True
+    thread.start()
+    thread.join(seconds)
+    test.assertFalse(thread.is_alive(), "still waiting after %d seconds" % seconds)
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
 
 
 class SpecParsing(unittest.TestCase):
@@ -296,8 +353,8 @@ class SinglePackage(unittest.TestCase):
         self.assertEqual(result["verdict"], cp.STOP)
         stop = finding(result, "malicious")
         self.assertIn("MAL-2026-21797", stop["message"])
-        self.assertIn("Do not install it", stop["message"])
-        self.assertIn("don't uninstall it or change keys", stop["message"])
+        self.assertIn("Don't install or run it", stop["message"])
+        self.assertIn("change nothing and tell the person", stop["message"])
         self.assertIn("references/if-you-find-something.md", stop["message"])
         self.assertNotIn("remove it", stop["message"].lower())
         # removed from PyPI, so OSV was asked about the name, not a version
@@ -519,7 +576,7 @@ class LockfileCheck(unittest.TestCase):
         self.assertEqual(result["verdict"], cp.STOP)
         stop = finding(result, "malicious")
         self.assertIn("body-parser 1.20.3", stop["message"])
-        self.assertIn("Do not install from this lockfile", stop["message"])
+        self.assertIn("Don't install or run it", stop["message"])
         self.assertIn("references/if-you-find-something.md", stop["message"])
         vuln = finding(result, "vulnerable")
         self.assertIn("1 high", vuln["message"])
@@ -597,6 +654,391 @@ class Network(unittest.TestCase):
             cp.fetch_json("http://api.osv.dev/v1/query", {})
         with self.assertRaises(cp.FetchError):
             cp.fetch_json("https://[broken/x")
+
+
+def check_one(spec_text, routes, now=NOW):
+    net = FakeNet(routes)
+    with mock.patch.object(cp, "fetch_json", net):
+        result = cp.check_package(cp.parse_spec(spec_text), now=now)
+    return result, net
+
+
+class RemovedMaliciousVersion(unittest.TestCase):
+    """A pinned version the registry has removed is still looked up by that version."""
+
+    def test_hijacked_version_the_registry_removed_is_stop(self):
+        doc = packument("debug", {"4.4.1": NOW - timedelta(days=500),
+                                  "4.4.3": NOW - timedelta(days=90)})  # 4.4.2 was taken down
+        records = fixture_json("package/osv_debug_4.4.2.json")
+        result, net = check_one("npm:debug@4.4.2", {
+            cp.NPM_REGISTRY_URL + "debug": doc,
+            OSV_QUERY: osv_by_version({("debug", "4.4.2"): records, ("debug", None): records})})
+        self.assertEqual(result["verdict"], cp.STOP)
+        stop = finding(result, "malicious")
+        self.assertTrue(stop["message"].startswith("Version 4.4.2 is known to be malicious "
+                                                   "(MAL-2025-46974"), stop["message"])
+        self.assertTrue(stop["message"].endswith(FOOTER))
+        self.assertEqual([b.get("version") for u, b in net.calls if u == OSV_QUERY], ["4.4.2"])
+        self.assertEqual(finding(result, "version_missing")["level"], cp.NOTE)
+        self.assertNotIn("malicious_some_versions", codes(result))
+        self.assertFalse(any("pin a version" in f["message"] for f in result["findings"]))
+        self.assertEqual(cp.overall([result])[1], 2)
+
+    def test_a_version_that_never_existed_is_still_review(self):
+        doc = packument("debug", {"4.4.1": NOW - timedelta(days=500)})
+        result, _ = check_one("npm:debug@4.4.9", {cp.NPM_REGISTRY_URL + "debug": doc,
+                                                  OSV_QUERY: osv_by_version({})})
+        self.assertEqual(finding(result, "version_missing")["level"], cp.REVIEW)
+        self.assertEqual(result["verdict"], cp.REVIEW)
+
+
+class MalformedLockfiles(unittest.TestCase):
+    """A malformed lockfile is COULDN'T CHECK (exit 3), never a traceback (exit 1)."""
+
+    def setUp(self):
+        self.tmp = TempDir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_malformed_lockfiles_are_couldnt_check(self):
+        deep = "[" * 100000 + "]" * 100000
+        cases = [
+            ("a/package-lock.json", "[]"),
+            ("b/package-lock.json", '{"lockfileVersion": 1, "dependencies": %s}' % deep),
+            ("c/package-lock.json", '{"lockfileVersion": 3, "packages": {"": {}, '
+                                    '"node_modules/x": {"name": 7, "version": "1.0.0"}}}'),
+            ("d/uv.lock", 'version = 1\n\n[[package]]\nname = 5\nversion = "1.0.0"\n'
+                          'source = { registry = "https://pypi.org/simple" }\n'),
+            ("e/Pipfile.lock", '{"_meta": {}, "default": [1]}'),
+            ("f/package-lock.json", '{"lockfileVersion": 1, "dependencies": {"x": 7, '
+                                    '"y": {"version": ["1.0.0"]}}}'),
+            ("g/composer.lock", '{"content-hash": "0", "packages": {"a": 1}}'),
+            ("h/composer.lock", '{"content-hash": "0", '
+                                '"packages": [{"name": 5, "version": "1.0.0"}]}'),
+            ("i/Pipfile.lock", '{"_meta": {}, "default": {"x": {"version": 3}}}'),
+        ]
+        for rel, content in cases:
+            path = self.tmp.write(rel, content)
+            self.assertEqual(cp.check_lockfile(path, offline=True)["verdict"], cp.COULDNT, rel)
+            code, out = run_main(["--offline", "--lockfile", str(path)])
+            self.assertEqual(code, 3, rel)
+            self.assertTrue(out.startswith("COULDN'T CHECK:"), out)
+            self.assertNotIn("Traceback", out)
+
+    def test_an_unexpected_error_is_one_calm_line_and_exit_3(self):
+        with mock.patch.object(cp, "render_text", side_effect=RuntimeError("boom")):
+            code, out = run_main(["--offline", "npm:express@4.21.2"])
+        self.assertEqual(code, 3)
+        self.assertEqual(out, "COULDN'T CHECK: the check stopped on an unexpected problem "
+                              "(RuntimeError) and didn't finish.\n")
+        with mock.patch.object(cp, "overall", side_effect=RuntimeError("boom")):
+            code, out = run_main(["--offline", "--json", "npm:express@4.21.2"])
+        self.assertEqual((code, json.loads(out)["exit_code"]), (3, 3))
+
+    def test_one_broken_check_does_not_hide_a_stop(self):
+        real = cp.check_package
+
+        def flaky(spec, **kwargs):
+            if spec.name == "express":
+                raise TypeError("registry sent something odd")
+            return real(spec, **kwargs)
+
+        bad = fixture_json("osv_mal_anthropic_utils.json")
+        routes = {cp.PYPI_URL + "anthropic-utils/json": cp.NotFound("gone"),
+                  OSV_QUERY: osv_by_name({"anthropic-utils": bad})}
+        with mock.patch.object(cp, "fetch_json", FakeNet(routes)), \
+                mock.patch.object(cp, "check_package", flaky):
+            code, out = run_main(["npm:express@4.21.2", "pypi:anthropic-utils"])
+        self.assertEqual(code, 2)
+        self.assertIn("Couldn't finish checking this: it stopped on an unexpected problem "
+                      "(TypeError).", out)
+
+    def test_includes_stay_inside_the_lockfile_folder(self):
+        self.tmp.write("outside.txt", "evil-package==1.0\n")
+        root = self.tmp.write("proj/requirements.txt", "\n".join([
+            "requests==2.32.3", "-r /dev/stdin", "-r ../outside.txt",
+            "-r https://example.com/more-requirements.txt", "-c constraints.txt",
+            "--requirement=sub/more.txt", "-r missing.txt", ""]))
+        self.tmp.write("proj/constraints.txt", "urllib3==2.2.3\n")
+        self.tmp.write("proj/sub/more.txt", "idna==3.10\n-r ../deeper.txt\n")
+        self.tmp.write("proj/deeper.txt", "certifi==2024.8.30\n")
+        _, packages, _, notes = finishes(self, lambda: cp.parse_lockfile(root))
+        self.assertEqual(sorted(n for _, n, _ in packages),
+                         ["certifi", "idna", "requests", "urllib3"])
+        self.assertEqual(sorted(code for code, _ in notes),
+                         ["include_missing"] + ["include_not_followed"] * 3)
+        text = " ".join(t for _, t in notes)
+        self.assertIn("/dev/stdin: it's outside the lockfile's folder", text)
+        self.assertIn("../outside.txt: it's outside the lockfile's folder", text)
+        self.assertIn("it's a web address", text)
+        result = cp.check_lockfile(root, offline=True)
+        self.assertIn("include_not_followed", codes(result, cp.COULDNT))
+
+    def test_includes_nest_only_so_deep(self):
+        for n in range(cp.MAX_INCLUDE_DEPTH + 3):
+            self.tmp.write("proj/r%d.txt" % n, "pkg%d==1.0\n-r r%d.txt\n" % (n, n + 1))
+        _, packages, _, notes = cp.parse_lockfile(self.tmp.path / "proj" / "r0.txt")
+        self.assertEqual(len(packages), cp.MAX_INCLUDE_DEPTH + 1)
+        self.assertIn("nest more than %d deep" % cp.MAX_INCLUDE_DEPTH, notes[0][1])
+
+    def test_a_link_out_of_the_folder_is_not_followed(self):
+        self.tmp.write("outside.txt", "evil-package==1.0\n")
+        root = self.tmp.write("proj/requirements.txt", "requests==2.32.3\n-r link.txt\n")
+        try:
+            os.symlink(str(self.tmp.path / "outside.txt"), str(self.tmp.path / "proj" / "link.txt"))
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("can't make a symbolic link here")
+        _, packages, _, notes = cp.parse_lockfile(root)
+        self.assertEqual([n for _, n, _ in packages], ["requests"])
+        self.assertIn("it links outside the lockfile's folder", notes[0][1])
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "named pipes are a POSIX thing")
+    def test_a_pipe_is_never_opened(self):
+        root = self.tmp.write("proj/requirements.txt", "requests==2.32.3\n-r pipe.txt\n")
+        pipe = self.tmp.path / "proj" / "pipe.txt"
+        os.mkfifo(str(pipe))
+        _, packages, _, notes = finishes(self, lambda: cp.parse_lockfile(root))
+        self.assertEqual([n for _, n, _ in packages], ["requests"])
+        self.assertIn("it isn't a regular file", notes[0][1])
+        result = finishes(self, lambda: cp.check_lockfile(pipe, offline=True))
+        self.assertEqual(result["verdict"], cp.COULDNT)
+        self.assertIn("isn't a regular file", result["findings"][0]["message"])
+
+
+class WaitFallback(unittest.TestCase):
+    """The earlier version WAIT names goes through OSV too, in the same run."""
+
+    def doc(self, versions):
+        return packument("fresh-lib", versions)
+
+    def three_versions(self):
+        return self.doc({"1.0.0": NOW - timedelta(days=300), "1.1.0": NOW - timedelta(days=200),
+                         "1.2.0": NOW - timedelta(hours=2)})
+
+    def two_versions(self):
+        return self.doc({"1.9.0": NOW - timedelta(days=120), "2.0.0": NOW - timedelta(hours=5)})
+
+    def check(self, doc, osv):
+        return check_one("npm:fresh-lib", {cp.NPM_REGISTRY_URL + "fresh-lib": doc,
+                                           OSV_QUERY: osv_by_version(osv)})
+
+    def test_a_clean_earlier_version_says_so(self):
+        result, _ = self.check(self.two_versions(), {})
+        wait = finding(result, "fresh_version")
+        self.assertTrue(wait["message"].endswith(
+            "or install the previous version, 1.9.0 (published 4 months ago): fresh-lib@1.9.0. "
+            "OSV lists nothing against 1.9.0."), wait["message"])
+
+    def test_a_malicious_earlier_version_is_never_suggested(self):
+        result, net = self.check(self.three_versions(), {
+            ("fresh-lib", "1.1.0"): {"vulns": [mal_record("fresh-lib", "MAL-2099-0002")]}})
+        self.assertEqual(result["verdict"], cp.WAIT)
+        wait = finding(result, "fresh_version")
+        self.assertIn("or install 1.0.0, the newest earlier version not known to be malicious",
+                      wait["message"])
+        self.assertIn("fresh-lib@1.0.0", wait["message"])
+        self.assertNotIn("fresh-lib@1.1.0", wait["message"])
+        self.assertIn("OSV lists 1.1.0 as malicious (MAL-2099-0002).", wait["message"])
+        self.assertEqual([b.get("version") for u, b in net.calls if u == OSV_QUERY],
+                         ["1.2.0", "1.1.0", "1.0.0"])
+        self.assertEqual(wait["data"]["previous"]["version"], "1.0.0")
+        self.assertEqual(result["registry"]["previous"]["version"], "1.0.0")
+
+    def test_no_safe_earlier_version(self):
+        result, _ = self.check(self.three_versions(), {
+            ("fresh-lib", "1.1.0"): {"vulns": [mal_record("fresh-lib", "MAL-2099-0002")]},
+            ("fresh-lib", "1.0.0"): {"vulns": [mal_record("fresh-lib", "MAL-2099-0003")]}})
+        wait = finding(result, "fresh_version")
+        self.assertIn("there is no safe earlier version to fall back to.", wait["message"])
+        self.assertNotIn("fresh-lib@", wait["message"])
+        self.assertIsNone(wait["data"]["previous"])
+        self.assertIsNone(result["registry"]["previous"])
+
+    def test_known_holes_in_the_earlier_version_are_named(self):
+        fixed_later = hole_record("fresh-lib", "GHSA-test-0001", "HIGH", fixed="2.0.0")
+        result, _ = self.check(self.two_versions(), {("fresh-lib", "1.9.0"): {"vulns": [fixed_later]}})
+        wait = finding(result, "fresh_version")
+        self.assertIn("fresh-lib@1.9.0", wait["message"])
+        self.assertIn("1.9.0 has a known vulnerability (HIGH), which 2.0.0 fixes.", wait["message"])
+        self.assertIn("GHSA-test-0001", " ".join(wait["details"]))
+        self.assertEqual(wait["data"]["previous"]["fixed_by_this_release"], ["GHSA-test-0001"])
+        unfixed = hole_record("fresh-lib", "GHSA-test-0002", "MEDIUM")
+        result, _ = self.check(self.two_versions(), {("fresh-lib", "1.9.0"): {"vulns": [unfixed]},
+                                                     ("fresh-lib", "2.0.0"): {"vulns": [unfixed]}})
+        self.assertIn("1.9.0 has a known vulnerability (MEDIUM), which 2.0.0 doesn't fix.",
+                      finding(result, "fresh_version")["message"])
+
+    def test_an_earlier_version_osv_could_not_check(self):
+        result, _ = self.check(self.two_versions(), {
+            ("fresh-lib", "1.9.0"): cp.FetchError("no answer from api.osv.dev within 20 seconds")})
+        self.assertEqual(result["verdict"], cp.COULDNT)
+        self.assertIn("fallback_unchecked", codes(result, cp.COULDNT))
+        self.assertIn("OSV couldn't be checked for 1.9.0", finding(result, "fresh_version")["message"])
+
+
+class PasswordRedaction(unittest.TestCase):
+    """-p, --pass, sshpass -p, -u user:password and every -H header value are hidden."""
+
+    def test_password_flags_and_header_values_are_hidden(self):
+        templates = (
+            "mysql -uroot -p{} -e 'select 1'", "mysql -u root -p {} shop",
+            "sshpass -p '{}' ssh deploy@10.0.0.5", "sshpass -p{} ssh deploy@10.0.0.5",
+            "node notify.js --pass {}", "tool --password={}", "tool --passwd {}",
+            "curl -u admin:{} https://example.com", "curl -uadmin:{} https://example.com",
+            "curl -H 'X-Token: {}' https://ntfy.example.com/alerts",
+            "curl -sH \"X-Custom: {}\" https://x.example",
+            "curl --header='X-Thing: {}' https://x.example",
+            "curl -H X-Token:{} https://x.example", "wget --header=\"X-Key: {}\" https://x.example",
+            "docker login -u me -p {} registry.example.com", "bash -c \"mysql -uroot -p{}\"",
+            "sudo mysql -p{}")
+        for n, template in enumerate(templates):
+            value = made_up(n)
+            out = cp.redact(template.format(value))
+            self.assertNotIn(value, out, template)
+            self.assertIn("<redacted>", out, template)
+        token = made_up("x-token", 20)  # a 20-character X-Token header got through before
+        self.assertEqual(cp.redact("curl -H 'X-Token: %s' https://ntfy.example.com/alerts" % token),
+                         "curl -H 'X-Token: <redacted>' https://ntfy.example.com/alerts")
+
+    def test_other_meanings_of_those_flags_are_kept(self):
+        for text in ("mkdir -p dist && node build.js", "ssh -p 2222 deploy@example.com",
+                     "find . -name '*.log' -print", "docker run -p 8080:80 nginx", "netstat -plnt",
+                     "npx -y -p @modelcontextprotocol/sdk mcp-tool", "uvx -p 3.12 mcp-server-fetch",
+                     "git add -p", "rsync -e 'ssh -p 2222' site/ host:/srv", "read -p 'Name: ' name"):
+            self.assertEqual(cp.redact(text), text)
+
+
+class EstablishedLookAlikes(unittest.TestCase):
+    """A well-established package with a name near a popular one isn't a REVIEW."""
+
+    def npm(self, first_days, downloads):
+        doc = packument("react-dnd", {"1.0.0": NOW - timedelta(days=first_days),
+                                      "16.0.1": NOW - timedelta(days=100)})
+        result, _ = check_one("npm:react-dnd@16.0.1", {
+            cp.NPM_REGISTRY_URL + "react-dnd": doc, OSV_QUERY: osv_by_name({}),
+            cp.NPM_DOWNLOADS_URL + "react-dnd": {"downloads": downloads}})
+        return result
+
+    def test_npm_package_over_a_year_old_with_many_downloads(self):
+        result = self.npm(3000, 2000000)
+        self.assertNotIn("lookalike", codes(result))
+        note = finding(result, "lookalike_established")
+        self.assertEqual(note["level"], cp.NOTE)
+        self.assertIn('close to the popular "react-dom"', note["message"])
+        self.assertEqual(result["verdict"], cp.OK)
+        self.assertEqual(finding(self.npm(3000, 500), "lookalike")["level"], cp.REVIEW)
+        self.assertEqual(finding(self.npm(200, 2000000), "lookalike")["level"], cp.REVIEW)
+
+    def pypi(self, release_days, latest_days_ago):
+        versions = {"0.%d.0" % n: NOW - timedelta(days=latest_days_ago + 60 * n)
+                    for n in range(release_days)}
+        versions["0.0.1"] = NOW - timedelta(days=1000)
+        latest = min(versions, key=lambda v: NOW - versions[v])
+        result, _ = check_one("pypi:langchain-cohere==%s" % latest, {
+            cp.PYPI_URL + "langchain-cohere/json": pypi_doc("langchain-cohere", versions),
+            OSV_QUERY: osv_by_name({})})
+        return result
+
+    def test_pypi_package_with_a_long_release_history(self):
+        result = self.pypi(12, 60)
+        self.assertEqual(finding(result, "lookalike_established")["level"], cp.NOTE)
+        self.assertIn("first released 2 years ago, with releases on 13 different days",
+                      finding(result, "lookalike_established")["message"])
+        self.assertEqual(finding(self.pypi(3, 60), "lookalike")["level"], cp.REVIEW)  # few releases
+        self.assertEqual(finding(self.pypi(12, 400), "lookalike")["level"], cp.REVIEW)  # gone quiet
+
+
+class ComposerLock(unittest.TestCase):
+    """A composer.lock is read, and checked against OSV's Packagist ecosystem."""
+
+    def test_packages_and_dev_packages(self):
+        kind, packages, skipped, notes = cp.parse_lockfile(PACKAGE_FIXTURES / "composer.lock")
+        self.assertEqual(kind, "composer")
+        self.assertEqual(sorted(packages), [("Packagist", "monolog/monolog", "2.9.1"),
+                                            ("Packagist", "phpunit/phpunit", "9.6.13"),
+                                            ("Packagist", "symfony/http-kernel", "5.4.20")])
+        self.assertEqual(skipped, 2)  # a dev-main branch and a local path package
+        self.assertEqual(notes, [])
+
+    def test_checked_as_packagist(self):
+        net = FakeNet({OSV_BATCH: lambda url, body: {"results": [{} for _ in body["queries"]]}})
+        with mock.patch.object(cp, "fetch_json", net):
+            result = cp.check_lockfile(PACKAGE_FIXTURES / "composer.lock")
+        queries = [q["package"]["ecosystem"] + ":" + q["package"]["name"] + "@" + q["version"]
+                   for q in net.calls[0][1]["queries"]]
+        self.assertIn("Packagist:symfony/http-kernel@5.4.20", queries)
+        self.assertEqual(len(queries), 3)
+        self.assertEqual(result["verdict"], cp.OK)
+
+
+class UnsupportedFile(unittest.TestCase):
+    """An unsupported file says what the script reads, what to do instead, and exits 3."""
+
+    def test_unsupported_file_says_what_it_reads(self):
+        tmp = TempDir()
+        try:
+            path = tmp.write("Gemfile.lock", "GEM\n  remote: https://rubygems.org/\n  specs:\n")
+            code, out = run_main(["--lockfile", str(path)])
+        finally:
+            tmp.cleanup()
+        self.assertEqual(code, 3)
+        self.assertIn("Gemfile.lock isn't a lockfile this script can read. It reads "
+                      "package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, yarn.lock, "
+                      "requirements*.txt, uv.lock, poetry.lock, Pipfile.lock and composer.lock.", out)
+        self.assertIn("Check its direct dependencies by name with their prefix instead (for example "
+                      "`composer:vendor/name`).", out)
+
+
+class StopFooter(unittest.TestCase):
+    """Every STOP for malicious code ends with the same footer, addressed to the agent."""
+
+    def test_every_malicious_stop_ends_with_the_footer(self):
+        single, _ = check_one("pypi:anthropic-utils", {
+            cp.PYPI_URL + "anthropic-utils/json": cp.NotFound("gone"),
+            OSV_QUERY: osv_by_name({"anthropic-utils": fixture_json("osv_mal_anthropic_utils.json")})})
+        placeholder_doc = {"name": "seo-booster-x", "description": "security holding package",
+                           "dist-tags": {"latest": "0.0.1-security"},
+                           "versions": {"0.0.1-security": {"name": "seo-booster-x"}},
+                           "time": {"0.0.1-security": iso(NOW - timedelta(days=5))}}
+        placeholder, _ = check_one("npm:seo-booster-x", {
+            cp.NPM_REGISTRY_URL + "seo-booster-x": placeholder_doc, OSV_QUERY: osv_by_name({})})
+        lockfile, _ = LockfileCheck().run_check()
+        messages = [finding(single, "malicious")["message"],
+                    finding(placeholder, "npm_security_placeholder")["message"],
+                    finding(lockfile, "malicious")["message"]]
+        for message in messages:
+            self.assertTrue(message.endswith(" " + FOOTER), message)
+            self.assertNotIn("Disconnect it from the network", message)
+
+
+
+class LongText(unittest.TestCase):
+    """Only the start of a long text is redacted, so text written to slow the patterns can't stall a
+    check, and a key between the slashes of an address is hidden."""
+
+    def test_hostile_long_text_is_quick(self):
+        # Each took from 12 seconds to minutes at 100,000 characters before the cut.
+        for unit in ('"token', "?key", "--token", "export token", "mysql -pa ", "--db-pass-"):
+            text = unit * (100000 // len(unit)) + " the-end"
+            out = finishes(self, lambda: cp.redact(text), seconds=10)
+            self.assertNotIn("the-end", out, unit)  # nothing past the cut is read or shown
+
+    def test_the_cut_falls_at_a_space(self):
+        key = made_up("near-the-cut", 40)
+        text = "word " * 397 + key + " tail" * 20  # the key straddles the limit
+        out = cp.redact(text)
+        self.assertTrue(out.endswith("word..."), out[-20:])
+        self.assertNotIn(key[:8], out)
+
+    def test_a_key_between_slashes_is_hidden(self):
+        key = made_up("bot-token", 35)
+        out = cp.redact("curl -s https://api.telegram.org/bot123456:%s/sendMessage -d text=hi" % key)
+        self.assertNotIn(key, out)
+        self.assertTrue(out.startswith("curl -s https://api.telegram.org/bot123456:<redacted>"), out)
+        for text in ("node_modules/@typescript-eslint/eslint-plugin/dist/index.js",
+                     "https://registry.npmjs.org/eslint-plugin-react-hooks-extra/-/x.tgz"):
+            self.assertEqual(cp.redact(text), text)
 
 
 if __name__ == "__main__":
