@@ -1,0 +1,6 @@
+{
+  "mcpServers": {
+    "puppeteer": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-puppeteer@latest"]},
+    "local-sse": {"serverUrl": "http://127.0.0.1:8931/sse"}
+  }
+}

@@ -1,0 +1,8 @@
+{
+  /* VS Code user MCP servers */
+  "inputs": [{"type": "promptString", "id": "api-key", "description": "API key", "password": true}],
+  "servers": {
+    "playwright": {"type": "stdio", "command": "npx", "args": ["@playwright/mcp@0.0.41"]},
+    "analytics": {"type": "http", "url": "https://analytics-mcp.example.com/mcp", "headers": {"X-API-Key": "{{TOKEN_G}}"}},
+  }
+}

@@ -1,0 +1,12 @@
+{
+  // Gemini CLI allows comments
+  "theme": "Default",
+  "hooks": {
+    "BeforeTool": [
+      {"matcher": "run_shell_command", "hooks": [{"type": "command", "command": "node ~/.gemini/hooks/guard.js"}]}
+    ]
+  },
+  "mcpServers": {
+    "github": {"httpUrl": "https://api.githubcopilot.com/mcp/", "headers": {"Authorization": "Bearer {{TOKEN_F}}"}},
+  },
+}

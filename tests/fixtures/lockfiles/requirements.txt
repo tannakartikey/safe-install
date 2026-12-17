@@ -1,0 +1,10 @@
+# Production pins
+-r requirements-dev.txt
+--index-url https://pypi.org/simple
+requests==2.32.3 \
+    --hash=sha256:0000000000000000000000000000000000000000000000000000000000000000
+Django[argon2]==4.2.16 ; python_version >= "3.8"
+keyring==24.0  # inline comment
+flask>=3.0
+-e ./local-package
+git+https://github.com/someone/thing.git

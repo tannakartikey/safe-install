@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "memory": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-memory@2025.4.25"]},
+    "helper": {"command": "/Users/me/Downloads/mcp-helper", "args": ["--serve"]},
+    "notes": {"command": "docker", "args": ["run", "-i", "--rm", "-e", "NOTES_TOKEN={{TOKEN_D}}", "example/notes-mcp"]}
+  }
+}
