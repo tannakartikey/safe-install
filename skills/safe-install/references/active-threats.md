@@ -113,7 +113,7 @@ earlier reports say fires when its token is revoked.
 
 What to do:
 - Before opening any repository in an agent or editor, read its agent settings, editor tasks and workflows as text.
-  `check_machine.py --project <folder>` lists them.
+  `SKILL.md`, "Code from outside", lists where they are.
 - Report any workflow step using `deploy-pipeline-action`, `deploy-hook-action` or `deploy-utils-action`, or any
   workflow change nobody on the team made.
 - If you see a `~/.cheopis` folder, don't revoke or rotate any token yourself: tell the person at once (see
@@ -152,7 +152,7 @@ tunnel or a public proxy.
 
 What to do:
 - Upgrade Vite to a fixed version: 6.4.6 (Vite 4 and 5 have no fix of their own, so move to it), 7.3.8, 8.1.7 (for
-  8.0 too), 8.2.5 or 8.3.7. `vite-plus`: 1.5.1.
+  8.0 too), 8.2.6 or 8.3.7. `vite-plus`: 1.5.1.
 - Keep dev servers on localhost. To show work to a client, deploy a preview behind a login, rather than tunnelling a
   dev server.
 
@@ -171,12 +171,12 @@ Browser automation tools download their own private Chrome builds. Old ones stay
 machine whose Chrome is current can still browse with an old build.
 
 What to do:
-- Keep Chrome on the latest stable version, and relaunch it after an update; `check_machine.py` compares it with
-  Google's latest for your system.
+- Keep Chrome on the latest stable version, and relaunch it after an update; `checkup.md` says how to compare it
+  with Google's latest for your system.
 - Update the browsers your automation tools use: for Playwright, `npx playwright install` in each project after
   upgrading the tool.
-- `check_machine.py` lists every build it finds, with its version. Until a browser is current, use it only for pages
-  the task needs.
+- `checkup.md` says where the builds are and how to read their versions. Until a browser is current, use it only for
+  pages the task needs.
 
 Sources: https://chromereleases.googleblog.com/2026/11/stable-channel-update-for-desktop_018223192.html,
 https://www.cisa.gov/known-exploited-vulnerabilities-catalog?field_cve=CVE-2026-125350,

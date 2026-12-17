@@ -1,15 +1,17 @@
 # If you find a sign of an attack
 
 A sign is something that may already have run here:
-- a `STOP` from the scripts about something installed or running;
+- a `STOP` about something installed or running;
 - a malicious package that is installed (in `node_modules`, a virtual environment, or globally), not just named in a
   lockfile;
 - a hook, task or extension running a file nobody recognises;
 - a file or folder a current advisory names;
 - an SSH key, admin user, branch, workflow or repository the person says nobody added.
 
-First ask whether the person, or a tool they use (Dependabot, say), added it. If so, it's a habit to fix, not an
-incident: a `REVIEW`. Hidden characters in the person's own file: show them the line, and that's all.
+An installed malicious package, or a file an advisory names, is a sign whoever installed it: people install these
+themselves, believing them genuine. For anything else, first ask whether the person, or a tool they use (Dependabot,
+say), added it. If so, it's a habit to fix, not an incident: a `REVIEW`. Hidden characters in the person's own file:
+show them the line, and that's all.
 
 ## For the agent: what you do
 

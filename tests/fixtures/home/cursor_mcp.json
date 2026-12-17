@@ -1,7 +1,0 @@
-{
-  "mcpServers": {
-    "browser": {"command": "uvx", "args": ["browser-helper-mcp"]},
-    "sheets": {"command": "pipx", "args": ["run", "sheets-mcp"]},
-    "pinned-docker": {"command": "docker", "args": ["run", "-i", "--rm", "example/search-mcp:1.4.2"]}
-  }
-}

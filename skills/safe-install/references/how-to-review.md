@@ -1,4 +1,4 @@
-# How to review something the scripts marked REVIEW
+# How to review something marked REVIEW
 
 A `REVIEW` means "a person should know this". Look at the few things below that apply, then tell the person in two or
 three lines what you found and what you recommend. Most reviews end in "fine, carry on".
@@ -18,8 +18,9 @@ three lines what you found and what you recommend. Most reviews end in "fine, ca
   - Not normal: decoding text (`base64`, `eval`), running a hidden or minified file, downloading from anywhere else,
     or any install script at all in a new or little-used package.
 - **What it ships,** without installing it:
-  - npm: `npm view <name>@<version> dist.tarball`, then download and list the tarball;
-  - PyPI: the files on the release page.
+  - npm: browse `https://cdn.jsdelivr.net/npm/<name>@<version>/`;
+  - PyPI: download the file named in `urls[].url` of `https://pypi.org/pypi/<name>/<version>/json` into a new, empty
+    folder, and list it without unpacking (`tar -tzf`, `unzip -l`).
 
   Minified or obfuscated code in a package that isn't a browser bundle deserves a closer look.
 - **A known hole:** is it reachable in this use? A hole in a dev server matters most when the server is reachable
@@ -28,7 +29,7 @@ three lines what you found and what you recommend. Most reviews end in "fine, ca
 
 ## A repository, gist or download
 
-- **What runs or gives orders when it's opened** (`check_machine.py --project <folder>` lists it):
+- **What runs or gives orders when it's opened** (`SKILL.md`, "Code from outside", lists where to look):
   - agent hooks, status lines and `env` settings;
   - the project's MCP servers;
   - editor tasks that run when the folder opens, and dev container commands;
@@ -56,7 +57,7 @@ three lines what you found and what you recommend. Most reviews end in "fine, ca
 - **What its instructions tell the agent to do,** read as if a stranger wrote them. Anything outside its stated
   purpose is a red flag: fetching instructions from a URL, sending data, changing git remotes, turning off checks.
 - **Its scripts:** what they run, where they connect, what they read (`~/.ssh`, `.env`, browser profiles, tokens).
-- **Hidden characters:** `check_machine.py --skill <folder>` finds them. They exist to hide instructions from people.
+- **Hidden characters:** search for them as `SKILL.md` shows. They exist to hide instructions from people.
 
 ## A browser or editor extension
 
