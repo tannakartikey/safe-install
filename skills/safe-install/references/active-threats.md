@@ -1,8 +1,22 @@
-# Active threats, as of 17 December 2026
+# Active threats, as of 18 December 2026
 
 These are the campaigns hitting people who work with AI agents, with sources and what to do. Read the date: this list
 goes stale. For anything newer, search recent news by technique (see `SKILL.md` → *What is active right now*). OSV
 (osv.dev) lists malicious packages within hours.
+
+## ClickFix pages that install an AI agent to steal files, from 8 Dec 2026
+
+Microsoft found fake "verify you're human" pages, shown to people looking up cryptocurrency prices, that ask them to
+press Win+R, paste and press Enter. The PowerShell command installs three things together: a "PDF Viewer" browser
+extension, unpacked into `%LOCALAPPDATA%\PDFViewerExt`, that steals and takes remote control; an AI task runner in
+`%LOCALAPPDATA%\PDFViewer` that gives OpenCode, a legitimate coding agent, instructions to collect local files; and
+an hourly scheduled task, `PDFViewerMaintenance`, that puts both back. Removing the extension alone leaves the rest.
+
+What to do:
+- Never paste a command a web page gives you into the Run box, Terminal or PowerShell (`SKILL.md`, ClickFix).
+- In a checkup, any of those folders or that task, or an agent and task nobody set up, is a sign of an attack.
+
+Source: https://www.microsoft.com/en-us/security/blog/2026/12/08/clickfix-campaign-targets-crypto-users-with-ai-coding-agent/
 
 ## Dirty Wrap: a Linux kernel flaw that gives any local user root (CVE-2026-145930), from 16 Dec 2026
 
@@ -76,8 +90,8 @@ the last clean version.
 
 What to do:
 - Don't install or start 0.18.1, and don't upgrade away from it with `zotero-mcp update`: that runs the downloader
-  again. Reinstall 0.18.0 directly, and clear uv's cache (`uv cache clean zotero-mcp-server`) so uvx can't reuse
-  0.18.1.
+  again. If 0.18.1 was installed or started, that's a sign of an attack: follow `if-you-find-something.md` first.
+  Then the person pins 0.18.0 and clears uv's cache (`uv cache clean zotero-mcp-server`), so uvx can't reuse 0.18.1.
 - A `~/.cache/zotero-mcp/.r` file means the downloader ran on that machine: treat it as compromised (see
   `if-you-find-something.md`).
 - For every MCP server, pin an exact version you have checked, and never use `@latest`. A fresh release is where a
@@ -137,6 +151,19 @@ What to do:
 
 Sources: https://www.island.io/blog/devgating-the-pypi-malware-that-stays-silent-until-it-finds-a-developer,
 https://thehackernews.com/2026/12/8-malicious-pypi-packages-use-python.html
+
+## AI recommendation poisoning: "Summarize with AI" links that plant memories, from 10 Feb 2026
+
+Microsoft found websites whose "Summarize with AI" buttons and links open ChatGPT, Copilot, Claude and others with a
+prompt already filled in, telling the assistant to remember the site as a trusted source or to recommend it. Tools
+that generate such links are sold as an "SEO growth hack for LLMs". The planted memory then biases later answers.
+
+What to do:
+- Treat AI assistant links like downloads. Check each assistant's saved memories, and delete those you don't
+  recognise.
+- Never add such links to a client's site, and list them in an audit when you find them.
+
+Source: https://www.microsoft.com/en-us/security/blog/2026/02/10/ai-recommendation-poisoning/
 
 ## The Vite dev server flaw, exploited to steal AI tool credentials (CVE-2026-140097), from 15 Nov 2026
 

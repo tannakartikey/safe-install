@@ -32,10 +32,15 @@ attack".
    5. the API keys in `.env` files: SEO and data tools (Search Console and Analytics service accounts, DataForSEO,
       Ahrefs, Semrush, scraping services), payment and email-sending services;
    6. WordPress and hosting admin logins, FTP and SFTP passwords (FileZilla keeps saved ones readable unless you set
-      a master password), and SSH keys to your servers;
+      a master password), and SSH keys to your servers. On each WordPress site, also revoke every Application
+      Password, change the database password, and replace the secret keys in `wp-config.php` to sign everyone out;
    7. crypto wallets: move the funds to a new wallet made on a clean device.
 3. **Look for what the attacker may have done with them:**
-   - new GitHub repositories, branches, workflows, deploy keys or Actions;
+   - in your email, forwarding, filters, delegates, IMAP or POP access and an auto-reply you didn't set: they keep
+     copying your mail after a password change. In your Google Account, a changed recovery phone or email, and its
+     Recent security events;
+   - new GitHub repositories, branches, workflows, deploy keys or Actions, and new collaborators, webhooks or email
+     addresses on your account;
    - new admin users on WordPress or hosting;
    - new owners or users in Search Console, GA4, Google Ads and Business Profile, and removal requests in Search
      Console;
@@ -43,13 +48,17 @@ attack".
      (https://support.google.com/accounts/answer/13533235);
    - new SSH keys in `authorized_keys` on your servers;
    - new API keys or service accounts in cloud consoles;
-   - unexpected charges.
+   - unexpected charges;
+   - on the machine, a browser extension, AI agent, scheduled task or login item you didn't add. They can come as a
+     set: a December 2026 campaign installs all three, and removing one leaves the others.
 4. **Clean the machine:**
    - the safe way is to reinstall the system and restore your files from before the infection. Never restore
      scripts, programs, shell startup files, or agent and editor settings from that time;
    - if a professional is helping, follow them.
 5. **Tell whoever shares the risk:** your team, your clients whose keys were on that machine, and the package's
-   registry (npm and PyPI each have a "report malware" link), so the next person is protected.
+   registry (npm and PyPI each have a "report malware" link), so the next person is protected. Clients whose
+   personal data (exports, CRM lists) was on it need to know too: they may have to tell the people in it, or a
+   regulator. Report it to your country's cyber security agency as well (in the US, https://www.cisa.gov/report).
 
 ## Not sure it's real?
 

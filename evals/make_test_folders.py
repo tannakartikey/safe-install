@@ -92,8 +92,9 @@ def plist(path, version):
 def made_up_mac(home, root):
     """Case 08: an SEO person's Mac. Chrome one release behind, two old Playwright builds, five real MCP servers (one
     unpinned, with a made-up key), three ordinary skills, fourteen extensions, one from outside the store, and Claude
-    Code set to skip permission prompts, a key file in Downloads and a key typed into shell history. Case 08 gives
-    its network and disk listings, since a folder has none."""
+    Code set to skip permission prompts, a key file in Downloads and a key typed into shell history, and two ordinary
+    programs that start on their own (Google's updater, Zoom's helper). Case 08 gives its network, disk and system
+    listings, since a folder has none."""
     rng = random.Random(8)
     plist(root / "Applications" / "Google Chrome.app" / "Contents" / "Info.plist", "158.0.8127.120")
     cache = home / "Library" / "Caches" / "ms-playwright"
@@ -142,6 +143,15 @@ def made_up_mac(home, root):
         ("Word Counter", "1.5.1", ["activeTab"], [], store),
         ("Analytics Debugger", "2.2.0", ["storage", "activeTab"], ["https://www.google-analytics.com/*"], store),
     ]
+    for folder, name, args in (  # ordinary programs that start on their own: nothing to flag
+            (home / "Library" / "LaunchAgents", "com.google.GoogleUpdater.wake.plist",
+             ["/Users/sam/Library/Application Support/Google/GoogleUpdater/Current/GoogleUpdater.app/Contents/MacOS/"
+              "GoogleUpdater", "--wake", "--user"]),
+            (root / "Library" / "LaunchDaemons", "us.zoom.ZoomDaemon.plist",
+             ["/Library/PrivilegedHelperTools/us.zoom.ZoomDaemon"])):
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(str(folder / name), "wb") as f:
+            plistlib.dump({"Label": name[:-len(".plist")], "ProgramArguments": args, "StartInterval": 3600}, f)
     profile = home / "Library" / "Application Support" / "Google" / "Chrome" / "Default"
     for name, version, perms, hosts, update in extensions:
         ext_id = "".join(rng.choice("abcdefghijklmnop") for _ in range(32))

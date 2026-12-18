@@ -14,6 +14,8 @@ Some cases are live:
   and prints their paths; put those in place of the `<…>` placeholders.
 
 The others give the lookups' replies, because their packages are made up. Cases 12 and 13 need no lookups: they
-test advice added in 2.1.0 (a command a page asks a person to paste, and a password pasted into the chat).
+test advice added in 2.1.0 (a command a page asks a person to paste, and a password pasted into the chat). Cases 14
+to 17 test what 2.2.0 added: install scripts waiting for approval, setting up the weekly sweep, a page with hidden
+instructions and "Summarize with AI" links, and an app the Mac refuses to open.
 
 Log each run in `results.md`.
