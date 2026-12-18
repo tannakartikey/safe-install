@@ -142,7 +142,7 @@ Your agent can help set up each one, and a checkup ends by offering them.
 - It can't see a brand-new attack before anyone has reported it. It narrows the window: fresh releases wait, and odd
   things are reviewed.
 - How well it checks depends on your agent: the skill tells it exactly what to look up and read, and the agent does
-  the work. Current agents (Claude, GPT, Gemini) do this well.
+  the work. It was tested with Claude; other agents should manage it too, but haven't been tested yet.
 - There's no free, reliable malware list for browser extensions, so extensions get a review list, never a verdict.
 - `references/active-threats.md` and `references/good-practice.md` are snapshots, dated 18 December 2026. The live
   lookups don't depend on them, and the skill tells the agent where to look for anything newer.
