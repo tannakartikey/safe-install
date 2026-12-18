@@ -78,6 +78,10 @@ the release's signed record. Or compare its SHA-256 with the one in the release 
 only. If you have the zip, unzip it into `~/.claude/skills/`. Claude uses the skill on its own when it's about to
 install something, or when you ask.
 
+**One file instead of a folder:** `single-file/SKILL.md` is the same skill as one file, the guides included, for
+apps and sites that take a single `SKILL.md`. It's longer, about 19,000 words, because nothing is left in separate
+files. `tools/single_file.py` builds it from the folder.
+
 **Other agents:**
 - If your agent has a skills folder that reads `SKILL.md` files, put the folder there.
 - Otherwise, add a line to your instructions file (`AGENTS.md`, `GEMINI.md` or a Cursor rule): "Before installing or
