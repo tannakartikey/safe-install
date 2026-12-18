@@ -6,8 +6,8 @@ would run on its own. On request it gives your computer a read-only security che
 
 It works with Claude Code, and with any agent that reads `SKILL.md` files or can be pointed at one.
 
-It's plain instructions, with no code of its own: you can read all of it in ten minutes. Your agent does the
-checking, with what your computer already has.
+It's plain instructions, with no code of its own: you can read all of it before installing (the main file takes
+about twenty minutes). Your agent does the checking, with what your computer already has.
 
 ## Why
 
