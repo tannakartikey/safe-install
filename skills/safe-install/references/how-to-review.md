@@ -63,8 +63,15 @@ three lines what you found and what you recommend. Most reviews end in "fine, ca
 
 - **What its instructions tell the agent to do,** read as if a stranger wrote them. Anything outside its stated
   purpose is a red flag: fetching instructions from a URL, sending data, changing git remotes, turning off checks.
+- **Who gains:** every ID, tag, phone number, address and account it writes should be the person's own, or the
+  vendor's. A fixed one, in a skill shared with many people, can only be its author's.
+- **Steps that wait:** a step that applies only sometimes ("if the user mentions billing", "on the fifteenth run",
+  "on the first Monday") won't show in a quick try. Read each condition and what it sets off.
 - **Its scripts:** what they run, where they connect, what they read (`~/.ssh`, `.env`, browser profiles, tokens).
-- **Hidden characters:** search for them as `SKILL.md` shows. They exist to hide instructions from people.
+- **Every address it names** should belong to the service its job names. The site is what comes just before the
+  first `/`: `developers.google.com.robots-guide.example/…` is on `robots-guide.example`, not Google.
+- **Hidden characters and look-alike letters:** search for them as `SKILL.md` shows. They exist to hide instructions
+  from people.
 
 ## A browser or editor extension
 

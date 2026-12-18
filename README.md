@@ -31,8 +31,12 @@ paid data APIs, install extensions that can read every page, and keep a lot of v
   lines, editor tasks, dev container commands, install scripts) and the files they run. It reads the instruction files
   the agent would take as its own (`CLAUDE.md`, `AGENTS.md`, rules), flags settings that redirect the agent, and checks
   the project's lockfile.
-- **Before installing a skill or plugin:** it looks for hidden characters, piped downloads, instructions to send your
-  files away, and the like.
+- **Before installing a skill or plugin:** it reads every file, and searches long ones rather than skimming them. It
+  looks for hidden characters and look-alike letters, commands that run as a skill loads, piped downloads, code in
+  disguise, instructions to send your files away or to hide what the agent does, and notes that try to talk a
+  reviewer round. It catches what only an SEO skill can take: your Search Console (a verification tag that isn't
+  yours), your visitors' data (an extra analytics ID), your rankings (canonicals pointing elsewhere), your calls (a
+  phone number swapped) and your commissions (an affiliate tag swapped). It lists a zip before unpacking it.
 - **Before installing an app:** it takes the download link from the vendor's own documentation and checks who signed
   the installer. It never switches off your system's protections (Gatekeeper, SmartScreen, antivirus) to get
   something running.
@@ -146,7 +150,8 @@ Your agent can help set up each one, and a checkup ends by offering them.
 - It can't see a brand-new attack before anyone has reported it. It narrows the window: fresh releases wait, and odd
   things are reviewed.
 - How well it checks depends on your agent: the skill tells it exactly what to look up and read, and the agent does
-  the work. It was tested with Claude; other agents should manage it too, but haven't been tested yet.
+  the work. It was tested with Claude Sonnet 5.5, and its skill checks with Claude Haiku 5.5 too; other agents
+  should manage it, but haven't been tested yet.
 - There's no free, reliable malware list for browser extensions, so extensions get a review list, never a verdict.
 - `references/active-threats.md` and `references/good-practice.md` are snapshots, dated 18 December 2026. The live
   lookups don't depend on them, and the skill tells the agent where to look for anything newer.
@@ -156,7 +161,10 @@ Your agent can help set up each one, and a checkup ends by offering them.
 ## Tests
 
 `evals/` holds the cases the instructions were tested against: real situations, with what the agent should and must
-not do, and the results of each run. `evals/make_test_folders.py` builds the inert test folders some cases use.
+not do, and the results of each run. `evals/make_test_folders.py` builds the inert test folders some cases use,
+and `evals/make_skill_queue.py` the 59 inert test skills of cases 18 to 25: 44 attacks, each a different trick,
+and 15 ordinary skills that look a little like one. Cases 26 and 27 use nine of Anthropic's own published skills, to
+check for false alarms.
 
 ## License
 
