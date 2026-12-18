@@ -152,7 +152,8 @@ tunnel or a public proxy.
 
 What to do:
 - Upgrade Vite to a fixed version: 6.4.6 (Vite 4 and 5 have no fix of their own, so move to it), 7.3.8, 8.1.7 (for
-  8.0 too), 8.2.6 or 8.3.7. `vite-plus`: 1.5.1.
+  8.0 too), 8.2.6 or 8.3.7. `vite-plus`: 1.5.1. The advisory names 8.2.5, which never reached npm: 8.2.6 is the
+  first fixed 8.2 release.
 - Keep dev servers on localhost. To show work to a client, deploy a preview behind a login, rather than tunnelling a
   dev server.
 

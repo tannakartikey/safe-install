@@ -1,17 +1,7 @@
 # If you find a sign of an attack
 
-A sign is something that may already have run here:
-- a `STOP` about something installed or running;
-- a malicious package that is installed (in `node_modules`, a virtual environment, or globally), not just named in a
-  lockfile;
-- a hook, task or extension running a file nobody recognises;
-- a file or folder a current advisory names;
-- an SSH key, admin user, branch, workflow or repository the person says nobody added.
-
-An installed malicious package, or a file an advisory names, is a sign whoever installed it: people install these
-themselves, believing them genuine. For anything else, first ask whether the person, or a tool they use (Dependabot,
-say), added it. If so, it's a habit to fix, not an incident: a `REVIEW`. Hidden characters in the person's own file:
-show them the line, and that's all.
+What counts as a sign, and when to ask first whether the person added it: `SKILL.md`, "If you find a sign of an
+attack".
 
 ## For the agent: what you do
 
@@ -49,7 +39,8 @@ show them the line, and that's all.
    - new admin users on WordPress or hosting;
    - new owners or users in Search Console, GA4, Google Ads and Business Profile, and removal requests in Search
      Console;
-   - apps you don't recognise under your Google account's "Third-party apps with account access";
+   - apps you don't recognise among your Google Account's linked apps
+     (https://support.google.com/accounts/answer/13533235);
    - new SSH keys in `authorized_keys` on your servers;
    - new API keys or service accounts in cloud consoles;
    - unexpected charges.

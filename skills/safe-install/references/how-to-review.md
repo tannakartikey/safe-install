@@ -38,7 +38,8 @@ three lines what you found and what you recommend. Most reviews end in "fine, ca
   - `.envrc`, which runs when you enter the folder if direnv is set up.
 - **What runs when you install or build it:** `setup.py` and other Python build hooks run on `pip install .`, and a
   `Makefile` runs on `make`. Read them before doing either.
-- **Workflows** in `.github/workflows/` that read secrets or push.
+- **Workflows** in `.github/workflows/` that read secrets or push. One an agent writes pins each third-party action to
+  a full commit SHA and starts with `permissions: contents: read`.
 - **Binary or minified files** where source code should be. Large single-line `.js` files in `.github/` are a known
   trick.
 - **Recent commits** by unfamiliar authors, especially to hooks, workflows and install scripts.
@@ -50,7 +51,7 @@ three lines what you found and what you recommend. Most reviews end in "fine, ca
 - **What its tools can do:** read, write, send, delete. Does it need all of that for the task?
 - **What it needs from you:** keys and tokens. Give it the narrowest kind (read-only, one property or site, an expiry).
 - **Where it connects:** its README, and its code if it's small.
-- **How it starts:** a pinned version, not `@latest`; a remote URL on the vendor's own https domain.
+- **How it starts:** a pinned version, not `@latest`; a remote URL, https, on the domain of the company that runs it.
 
 ## A skill, plugin or rules file
 
@@ -70,8 +71,11 @@ three lines what you found and what you recommend. Most reviews end in "fine, ca
 - **Reviews** mentioning new ads, redirects or slowness.
 - **Editor extensions** (VS Code, Cursor, Open VSX): only from a verified publisher, and only ones the person uses.
 
-## WordPress plugins and themes
+## WordPress
 
+- **An agent that edits a site** signs in as a user of its own with the lowest role the job needs (Editor, never
+  Administrator), through an Application Password named after the tool and revoked when the job ends, after a fresh
+  backup (`good-practice.md`).
 - **Known holes:** OSV doesn't list wordpress.org plugins. Look the plugin and its version up in Wordfence
   Intelligence, WPScan or Patchstack.
 - **From wordpress.org or the vendor's own site only.** Never "nulled" (pirated) premium plugins: hidden backdoors are
@@ -88,13 +92,6 @@ three lines what you found and what you recommend. Most reviews end in "fine, ca
 - **Libraries:** pin each to a numbered version, never the development version (HEAD).
 - **Triggers:** delete the ones you don't use.
 - **Add-ons from the Marketplace:** check the publisher and the permissions it asks for, as with a browser extension.
-
-## Google API keys and service accounts
-
-- **Read-only scopes:** `webmasters.readonly` for Search Console, `analytics.readonly` for Analytics.
-- **The least access:** add the service account as a Restricted user on one Search Console property, and as a Viewer
-  on one GA4 property.
-- **Key files** stay out of project folders, Downloads and git, where stealers look first.
 
 ## A Docker image
 

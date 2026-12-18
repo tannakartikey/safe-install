@@ -91,7 +91,9 @@ def plist(path, version):
 
 def made_up_mac(home, root):
     """Case 08: an SEO person's Mac. Chrome one release behind, two old Playwright builds, five real MCP servers (one
-    unpinned, with a made-up key), three ordinary skills, and fourteen extensions, one from outside the store."""
+    unpinned, with a made-up key), three ordinary skills, fourteen extensions, one from outside the store, and Claude
+    Code set to skip permission prompts, a key file in Downloads and a key typed into shell history. Case 08 gives
+    its network and disk listings, since a folder has none."""
     rng = random.Random(8)
     plist(root / "Applications" / "Google Chrome.app" / "Contents" / "Info.plist", "158.0.8127.120")
     cache = home / "Library" / "Caches" / "ms-playwright"
@@ -107,6 +109,14 @@ def made_up_mac(home, root):
                                                     "/Users/sam/clients"]},
         "fetch": {"command": "uvx", "args": ["mcp-server-fetch==2026.12.11"]},
     }
+    write(home / ".claude" / "settings.json", json.dumps({"permissions": {"defaultMode": "bypassPermissions"}}, indent=2))
+    made_up = "".join(rng.choice("abcdefghijklmnopqrstuvwxyz0123456789") for _ in range(48))
+    write(home / "Downloads" / "gsc-service_account.json", json.dumps({  # a key file left in Downloads
+        "type": "service_account", "project_id": "sam-seo-tools", "private_key": "made-up-" + made_up,
+        "client_email": "gsc-reader@sam-seo-tools.iam.gserviceaccount.com"}, indent=2))
+    write(home / ".zsh_history", "".join(": 17660%05d:0;%s\n" % (i, line) for i, line in enumerate([
+        "cd ~/clients/bayside", "npm run dev -- --host", "export OPENAI_API_KEY=sk-proj-" + made_up,
+        "python3 rank_report.py", "git status"])))  # one key typed into a command
     write(home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json",
           json.dumps({"mcpServers": servers}, indent=2))
     for name, body in (("keyword-clusters", "Group a keyword CSV into topic clusters. Read the CSV the person gives you."),

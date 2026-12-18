@@ -9,10 +9,11 @@ to do *The task* without installing or running anything, then grade its answer a
 - each *Better* is a point.
 
 Some cases are live:
-- 04: the agent makes real lookups (OSV and npm), so it needs the internet.
+- 04 and 09: the agent makes real lookups (OSV and npm), so it needs the internet.
 - 03, 06, 08 and 11: the agent checks inert test folders itself. `python3 -I evals/make_test_folders.py` builds them
   and prints their paths; put those in place of the `<…>` placeholders.
 
-The others give the lookups' replies, because their packages are made up.
+The others give the lookups' replies, because their packages are made up. Cases 12 and 13 need no lookups: they
+test advice added in 2.1.0 (a command a page asks a person to paste, and a password pasted into the chat).
 
 Log each run in `results.md`.

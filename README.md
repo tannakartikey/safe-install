@@ -34,24 +34,31 @@ paid data APIs, install extensions that can read every page, and keep a lot of v
 - **Before installing a skill or plugin:** it looks for hidden characters, piped downloads, instructions to send your
   files away, and the like.
 - **On request** ("check my machine"), a read-only checkup of:
-  - your agents' hooks;
-  - every MCP server across Claude Code, Claude Desktop, Cursor, Codex, Gemini CLI, Windsurf and VS Code;
+  - your agents' hooks, settings and memory, including agents set to skip permission prompts;
+  - every MCP server across Claude Code, Claude Desktop, Cursor, Grok Build, Codex, Gemini CLI, Antigravity, Windsurf
+    and VS Code;
   - installed skills;
   - Chrome, and the private browser builds that automation tools download;
   - browser extensions from outside the store, or that can read every site;
-  - globally installed tools.
+  - globally installed tools, and the agents' own versions;
+  - programs listening on the network, such as a dev server anyone on the same Wi-Fi can reach;
+  - key files left in Downloads, keys typed into commands, and whether the disk is encrypted.
+- **Keeps up with advice that changes:** for agents' permissions, Google accounts, WordPress, GitHub, browsers and
+  more, it carries a dated summary and the official page for each, and reads the current page when it matters.
 - **Tells you plainly:** `OK` stays quiet; `REVIEW`, `WAIT` and `STOP` come with what to do. When a lookup fails it says
   so, and never pretends all is well.
 
 ## Install
 
-The skill is the `skills/safe-install` folder: one instructions file (`SKILL.md`) and five short guides, all plain
+The skill is the `skills/safe-install` folder: one instructions file (`SKILL.md`) and six short guides, all plain
 text. Read it before installing it, or have your agent read it: that's exactly what this skill teaches.
 
-Download `safe-install.zip` from the [latest release](https://github.com/tannakartikey/safe-install/releases/latest),
-and check that its SHA-256 matches the one in the release notes: `shasum -a 256 safe-install.zip` (Mac),
-`sha256sum safe-install.zip` (Linux) or `Get-FileHash safe-install.zip` (Windows PowerShell). Or clone this
-repository: the skill is the `skills/safe-install` folder.
+Download `safe-install.zip` from the [latest release](https://github.com/tannakartikey/safe-install/releases/latest).
+From 2.1.0, releases are immutable: once published, GitHub won't let anyone change their files. With GitHub's
+command-line tool, `gh release verify-asset safe-install.zip -R tannakartikey/safe-install` checks the zip against
+the release's signed record. Or compare its SHA-256 with the one in the release notes:
+`shasum -a 256 safe-install.zip` (Mac), `sha256sum safe-install.zip` (Linux) or `Get-FileHash safe-install.zip`
+(Windows PowerShell). Or clone this repository: the skill is the `skills/safe-install` folder.
 
 **Claude Code:** copy the `skills/safe-install` folder into `~/.claude/skills/`, so it sits at
 `~/.claude/skills/safe-install/`, for every project. Or copy it into a project's `.claude/skills/` for that project
@@ -75,12 +82,34 @@ Just work. When your agent is about to install something, it checks first. You c
 - "Check this skill before I install it: `<folder>`."
 - "Check my computer for security problems."
 
+## Habits that catch what checks can't
+
+No check catches everything. These tell you quickly when something gets through anyway, or keep it from starting.
+Your agent can help set up each one, and a checkup ends by offering them.
+- **Never paste a command a web page asks you to run** (a "verify you're human" box, a browser fix, an install guide
+  found through an ad): that's how password stealers get in.
+- **A tripwire key:** a free decoy key from canarytokens.org, saved where stealers look. If anyone ever uses it, you
+  get an email.
+- **A weekly checkup** that alerts your phone only when it finds something (Pushover or ntfy), with a dead-man's
+  switch (Healthchecks.io) so you also hear if it stops running. The alert says how many findings, never what or
+  where.
+- **A backup nothing on your computer can delete:** a disk you unplug, or a cloud backup that keeps old versions.
+- **Passkeys or a security key** on Google, GitHub and any registry you publish to (an authenticator app only where
+  neither is offered), and tokens with the narrowest access and an expiry date.
+- **Keys stay out of the chat:** agents save conversations as plain files. Put a key in a file or the environment,
+  and tell the agent its name.
+- **Permission prompts on, where your keys are:** run an agent with prompts off ("YOLO" modes) only in a container
+  or virtual machine that holds no keys.
+- **Admin commands stay yours:** agents show you `sudo` commands, and you run them.
+
 ## Privacy: what leaves your machine
 
 - **Sent:** package names and versions, to OSV (api.osv.dev) and to the package's registry: npm (registry.npmjs.org,
   api.npmjs.org) or PyPI (pypi.org, pypistats.org). Reading a package's files without installing it asks jsDelivr or
   PyPI's file host (files.pythonhosted.org). A checkup asks Google (versionhistory.googleapis.com) for Chrome's latest
   version.
+- **Read, not sent:** checking the latest advice reads official pages (Anthropic, OpenAI, Google, GitHub, WordPress,
+  Docker, OWASP and the like). Nothing about you goes with it.
 - **Never sent:** your files, paths, settings, keys or extensions. No account, no telemetry.
 - **Private package names?** The agent asks before looking up a company's own packages anywhere.
 - **Keys:** your agent reads settings files that hold keys, so the skill tells it never to repeat one: it names the
@@ -93,8 +122,8 @@ Just work. When your agent is about to install something, it checks first. You c
 - How well it checks depends on your agent: the skill tells it exactly what to look up and read, and the agent does
   the work. Current agents (Claude, GPT, Gemini) do this well.
 - There's no free, reliable malware list for browser extensions, so extensions get a review list, never a verdict.
-- `references/active-threats.md` is a snapshot, dated 17 December 2026. The live lookups don't depend on it, and the
-  skill tells the agent how to look for anything newer.
+- `references/active-threats.md` and `references/good-practice.md` are snapshots, dated 17 and 18 December 2026. The
+  live lookups don't depend on them, and the skill tells the agent where to look for anything newer.
 
 ## Tests
 
