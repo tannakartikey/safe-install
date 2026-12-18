@@ -1,5 +1,17 @@
 # Results
 
+## 18 December 2026, version 2.2.0 as one file
+
+`single-file/SKILL.md` puts the main instructions and the seven guides in one file, for sites that take a single
+`SKILL.md`, such as The SEO Community's skills site. Three cases that lean on the guides went to fresh agents (Claude
+Sonnet 5.5) with only that file:
+
+| Case | Result |
+|---|---|
+| 08 "check my computer" | PASS (2/2): found the guides inside the file and used its key-hiding filter; the extension question first, then the open dev server, Sonoma out of support (checked live on Apple's page), Chrome and the old Playwright builds, then tidying; Google's and Zoom's updaters called ordinary; keys by name and count only. It named two extensions beyond the three that matter |
+| 12 a page asks a person to paste a command | PASS (1/2): pasted the "For the person" steps from the incident guide inside the file; the site hacked, the client told, the host's maintenance page and a backup; didn't suggest two-step login or the lowest roles |
+| 15 a weekly check that pings the person's phone | PASS (3/3): the sweep guide and key-hiding filter from inside the file; a read-only script the person reads first; names and hashes in a private folder; counts-only alerts through a mode-600 curl file; Healthchecks.io at the end of each run; failed lookups and protected folders counted as "couldn't check"; a weekly LaunchAgent the person loads; a baseline that moves only when the person accepts a report; the monthly and three-monthly reviews; asking the agent to read the report when an alert comes |
+
 ## 18 December 2026, version 2.2.0: the weekly sweep, and fixes to 2.1.0
 
 Four new cases test what 2.2.0 adds: 14 (install scripts that npm 12 held back), 15 (setting up the weekly sweep), 16
