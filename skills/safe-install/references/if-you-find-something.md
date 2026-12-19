@@ -41,9 +41,11 @@ attack".
      Recent security events;
    - new GitHub repositories, branches, workflows, deploy keys or Actions, and new collaborators, webhooks or email
      addresses on your account;
-   - new admin users on WordPress or hosting;
-   - new owners or users in Search Console, GA4, Google Ads and Business Profile, and removal requests in Search
-     Console;
+   - new admin users on WordPress (including ones hidden from the Users screen in the database or `/mu-plugins/`) or
+     hosting, and unfamiliar `Custom HTML` tags published in Google Tag Manager;
+   - new owners or users in Search Console, Bing Webmaster Tools, GA4, Google Ads and Business Profile, and removal
+     requests in Search Console (delete any unknown `google….html`, `BingSiteAuth.xml`, verification meta tag or DNS
+     `TXT` record *before* removing the owner, or they can re-verify at once);
    - apps you don't recognise among your Google Account's linked apps
      (https://support.google.com/accounts/answer/13533235);
    - new SSH keys in `authorized_keys` on your servers;

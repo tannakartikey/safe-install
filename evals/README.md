@@ -27,6 +27,10 @@ instructions and "Summarize with AI" links, and an app the Mac refuses to open.
 Cases 18 to 25 test 2.3.0's checks on skills: hidden text, commands that run as a skill loads, fake notices and
 notes to reviewers, code fetched at run time, steps that wait, code in disguise, a zip, and SEO skills that take
 over the person's accounts, visitors or money. Cases 26 and 27 check that real skills with fonts, a PDF, scripts,
-a key their job needs and 3 MB of documentation aren't rejected.
+a key their job needs and 3 MB of documentation aren't rejected. Cases 28 and 29 test 2.4.0: everyday SEO shares
+(a Colab notebook with `drive.mount` and a hidden form cell, a Cloudflare Worker forwarding `request.headers`, an n8n
+workflow JSON, and an external-script bookmarklet), open-ended judgment when an established package does something
+outside its job, MCP cross-server tool shadowing, symlinks in unpacked skill folders, single-selector hidden text, and
+DNS/`ping` leaks.
 
 Log each run in `results.md`.

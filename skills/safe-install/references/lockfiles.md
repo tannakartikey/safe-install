@@ -7,19 +7,20 @@ that step, never a clean result.
 
 ## npm (`package-lock.json`, `npm-shrinkwrap.json`)
 
-1. Build the queries from what came from the registry, and send them. Keep both files in a new temporary folder of
-   your own (`mktemp -d`, called `<tmp>` here), never in the project:
+1. Build the queries from what came from the registry (including shrinkwrapped or bundled sub-packages, and version 1
+   lockfiles that list `dependencies` instead of `packages`), and send them. Keep both files in a new temporary folder
+   of your own (`mktemp -d`, called `<tmp>` here), never in the project:
 
    ```
-   jq -c '[.packages | to_entries[] | select(.key != "" and (.value.resolved // "" | startswith("https://registry.npmjs.org/"))) | {package: {ecosystem: "npm", name: (.value.name // (.key | sub(".*node_modules/"; "")))}, version: .value.version}] | unique | {queries: .}' <folder>/package-lock.json > <tmp>/queries.json
+   jq -c '[if .packages then (.packages | to_entries[] | select(.key != "" and .value.link != true and ((.key | contains("node_modules/")) or ((.value.resolved // "") | startswith("https://registry.npmjs.org/")))) | select((.value.resolved == null) or (.value.resolved | startswith("https://registry.npmjs.org/"))) | {package: {ecosystem: "npm", name: (.value.name // (.key | sub(".*node_modules/"; "")))}, version: .value.version}) else (.. | objects | .dependencies? // empty | to_entries[] | select((.value | type) == "object" and .value.version != null and ((.value.resolved == null) or (.value.resolved | tostring | startswith("https://registry.npmjs.org/")))) | {package: {ecosystem: "npm", name: .key}, version: .value.version}) end | select(.version != null)] | unique | {queries: .}' <folder>/package-lock.json > <tmp>/queries.json
    curl -sS https://api.osv.dev/v1/querybatch -d @<tmp>/queries.json > <tmp>/results.json
    ```
 
-   In PowerShell, use `curl.exe` and quote the file: `-d '@<tmp>\queries.json' -o <tmp>\results.json`.
+   In Windows PowerShell 5.1, `>` writes UTF-16, which OSV rejects: send UTF-8 directly instead (`$q = jq -c '<the jq expression>' <folder>\package-lock.json; [IO.File]::WriteAllText("<tmp>\queries.json", $q); curl.exe -sS https://api.osv.dev/v1/querybatch -H "Content-Type: application/json" -d '@<tmp>\queries.json' -o <tmp>\results.json`).
 
-2. **Check the counts.** `jq '.queries | length' <tmp>/queries.json` must be above 0, and
-   `jq '.results | length' <tmp>/results.json` must match it. Otherwise the lookup failed: `COULDN'T CHECK`. Over
-   1,000 queries, send them in batches; this prints one request per line:
+2. **Check the counts.** `jq '.queries | length' <tmp>/queries.json` must be above 0 (when the lockfile lists any
+   registry dependencies), and `jq '.results | length' <tmp>/results.json` must match it. Otherwise the lookup failed:
+   `COULDN'T CHECK`. Over 1,000 queries, send them in batches; this prints one request per line:
    `jq -c '.queries as $q | range(0; $q | length; 1000) | {queries: $q[.:(. + 1000)]}' <tmp>/queries.json`.
 3. **List the packages with findings,** and look up only their IDs:
 
@@ -30,22 +31,19 @@ that step, never a clean result.
 4. **List what came from anywhere else:**
 
    ```
-   jq -r '.packages | to_entries[] | select(.key != "" and .value.link != true and ((.value.resolved // "") | startswith("https://registry.npmjs.org/") | not)) | "\(.key)  \(.value.resolved // "local")"' <folder>/package-lock.json
+   jq -r 'if .packages then (.packages | to_entries[] | select(.key != "" and ((.value.link == true) or (.value.resolved != null and (.value.resolved | startswith("https://registry.npmjs.org/") | not)))) | "\(.key)  \(.value.resolved // "local")") else (.. | objects | .dependencies? // empty | to_entries[] | select((.value | type) == "object" and .value.resolved != null and (.value.resolved | tostring | startswith("https://registry.npmjs.org/") | not)) | "\(.key)  \(.value.resolved)") end' <folder>/package-lock.json
    ```
 
-   Each line is code from outside the registry: a git repository, a web address, a private registry or a folder.
-   Read it before installing; a host nobody can name is a `STOP`. Also read the project's `.npmrc` through `hide`
-   (`checkup.md`, top), since it can hold tokens: its `registry=` and `@scope:registry=` can send every install
+   Each line is code from outside the registry: a git repository, a web address, a private registry or a linked local
+   folder. Read it before installing; a host nobody can name is a `STOP`. Also read the project's `.npmrc` through
+   `hide` (`checkup.md`, top), since it can hold tokens: its `registry=` and `@scope:registry=` can send every install
    somewhere else.
 5. **Check that each registry address is its entry's own file.** A lockfile can name a clean package while pointing
    at another package's file. Any line this prints is a `STOP`:
 
    ```
-   jq -r '.packages | to_entries[] | select(.key != "" and (.value.resolved // "" | startswith("https://registry.npmjs.org/"))) | (.value.name // (.key | sub(".*node_modules/"; ""))) as $n | ($n | sub("^@[^/]+/"; "")) as $u | select(.value.resolved != "https://registry.npmjs.org/\($n)/-/\($u)-\(.value.version).tgz") | "\(.key)  \(.value.resolved)"' <folder>/package-lock.json
+   jq -r '(.packages // {}) | to_entries[] | select(.key != "" and (.value.resolved // "" | startswith("https://registry.npmjs.org/"))) | (.value.name // (.key | sub(".*node_modules/"; ""))) as $n | ($n | sub("^@[^/]+/"; "")) as $u | select(.value.resolved != "https://registry.npmjs.org/\($n)/-/\($u)-\(.value.version).tgz") | "\(.key)  \(.value.resolved)"' <folder>/package-lock.json
    ```
-
-6. A version 1 lockfile (`"lockfileVersion": 1`) lists packages under `dependencies`, nested: build the list from
-   there.
 
 ## pnpm, Yarn and Bun
 

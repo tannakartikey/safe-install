@@ -5,37 +5,43 @@ Read-only: read files, change nothing, and run nothing but version checks and th
 Windows PowerShell, use `curl.exe` or `Invoke-RestMethod`, not `curl`.
 
 Report as `SKILL.md` says under "Checking this computer": the overall picture first, then only what needs the person,
-and say that a checkup isn't a malware scan. A command that fails, or a folder the system won't let you read, is
-`COULDN'T CHECK` for that part, never a clean result.
+and say that a checkup isn't a malware scan. Keep your own eyes open beyond the steps here too: if anything else on the
+computer looks unusual or out of place, mention it plainly. A command that fails, or a folder the system won't let you
+read, is `COULDN'T CHECK` for that part, never a clean result.
 
 **Reading settings without seeing keys.** Settings files, MCP configs, startup entries and crontabs hold keys, in
 `env` blocks, headers, web addresses and command lines: never print one whole. Save this filter as `hide.jq` in a
 new temporary folder (`mktemp -d`), called `<filters>` below:
 
 ```
-def host: if type == "string" then ((capture("^(?<s>[A-Za-z][A-Za-z0-9+.-]*://)([^/@]*@)?(?<h>[^/?#]*)") | .s + .h) // "(not a plain web address)") else . end;
-def hide: gsub("(?<s>[A-Za-z][A-Za-z0-9+.-]*://)([^/\\s\"'@]*@)?(?<h>[^/\\s\"'?#]+)[^\\s\"']*"; "\(.s)\(.h)/…")
+def host: if type == "string" then ((capture("^(?<s>[A-Za-z][A-Za-z0-9+.-]*://)([^/?#]*@)?(?<h>[^/?#]*)") | .s + .h) // "(not a plain web address)") else . end;
+def hide: gsub("(?<s>[A-Za-z][A-Za-z0-9+.-]*://)([^/\\s\"'?#]*@)?(?<h>[^/\\s\"'?#]+)[^\\s\"']*"; "\(.s)\(.h)/…")
   | gsub("(?<b>(?i:bearer|basic)\\s+)[^\\s\"']+"; "\(.b)…")
-  | gsub("(?<k>[^\\s\"'=:,]*(?i:key|token|secret|passw|pwd|auth|cred|cookie|session)[^\\s\"'=:,]*[\"']?\\s*[=:]\\s*[\"']?)[^\\s\"',]+"; "\(.k)…")
+  | gsub("(?<k>[^\\s\"'=:,]*(?i:key|token|secret|passw|pwd|auth|cred|cookie|session|private|webhook)[^\\s\"'=:,]*[\"']?\\s*[=:]\\s*)(?:\"[^\"]*\"|'[^']*'|[^\\s\"',]+)"; "\(.k)…")
   | gsub("(?<f>(^|[\\s\"'])(-u|--user|-[-A-Za-z]*(?i:key|token|secret|pass|auth|cred)[-A-Za-z]*)[\"']?(\\s*,\\s*[\"']?|\\s+[\"']?))[^\\s\"',\\]]+"; "\(.f)…")
-  | gsub("(?<p>sk-|sk_live_|rk_live_|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abpr]-|AIza|AKIA|npm_|pypi-|hf_)[A-Za-z0-9_-]{8,}"; "\(.p)…");
-def safe: walk(if type == "object" then with_entries(if (.key | test("^(env|headers|http_headers|EnvironmentVariables)$")) and (.value | type) == "object" then .value |= keys else . end) else . end)
+  | gsub("(?<p>sk-|sk_live_|rk_live_|whsec_|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abpr]-|xapp-|AIza|GOCSPX-|1//0|AKIA|npm_|pypi-|hf_|SG\\.|re_)[A-Za-z0-9_.-]{8,}|(?<j>eyJ)[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}"; "\(.p // .j)…");
+def safe: walk(if type == "object" then with_entries(
+    if (.key | test("^(?i:env|environment|headers|http_headers|EnvironmentVariables)$")) and (.value | type) == "object" then .value |= keys
+    elif (.key | test("(?i:key|token|secret|passw|pwd|auth|cred|cookie|session|bearer|private|webhook)")) and (.key | test("(?i:Helper|Refresh|Export|Path|File|Dir|Mode|Store|Level|Prompt|Allow|Url|Host|Name|Type)s?$") | not) and (.value | type) == "string" then .value = "…"
+    else . end) else . end)
   | walk(if type == "string" then hide else . end);
-def mcp: [.. | objects | (.mcpServers? // .servers? // empty) | objects | to_entries[] | .value as $v
-  | [($v.args // [])[] | tostring] as $a
-  | (($v.command // "") | tostring | test("(^|[/\\\\])(docker|podman)(\\.exe)?$")) as $docker
+def mcp: [.. | objects | (.mcpServers? // .servers? // (if (.mcp? | type) == "object" then (.mcp.servers? // .mcp) else empty end)) | objects | to_entries[] | select((.value | type) == "object" and (.value | has("command") or has("url") or has("serverUrl") or has("httpUrl"))) | .value as $v
+  | (if ($v.command | type) == "array" then ($v.command[0] // null) else $v.command end) as $cmd
+  | ([if ($v.command | type) == "array" then $v.command[1:][] else empty end, ($v.args // [])[]] | map(tostring)) as $a
+  | (($cmd // "") | tostring | test("(^|[/\\\\])(docker|podman)(\\.exe)?$")) as $docker
   | {name: .key,
-     command: ($v.command | if type == "string" then sub("\\s+(-|[A-Za-z_]+=).*"; " …") else . end),
+     command: ($cmd | if type == "string" then sub("\\s+(-|[A-Za-z_]+=).*"; " …") else . end),
      runs: (first(range(0; $a | length) as $i | $a[$i]
-         | select($i == 0 or ($a[$i - 1] | test("^-.*(?i:key|token|secret|pass|auth|cred)") | not))
-         | select(test("^(run|dlx|x|exec|tool|npx|uvx|bunx|pnpx|pnpm|yarn|bun|uv|pipx|deno|node|python3?|py)$") | not)
-         | select(if $docker then test("^[a-z0-9][a-z0-9._-]*(:[0-9]+)?(/[a-z0-9._-]+)+(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?$")
+         | select($i == 0 or ($a[$i - 1] | test("^(-.*(?i:key|token|secret|pass|auth|cred)|-e|--env|--header|-H)$") | not))
+         | select(test("^(run|dlx|x|exec|tool|npx|uvx|bunx|pnpx|pnpm|yarn|bun|uv|pipx|deno|node|python3?|py)$|^(@smithery/cli|mcp-remote)(@.*)?$") | not)
+         | select(if $docker then test("^[a-z0-9][a-z0-9._-]*((:[0-9]+)?(/[a-z0-9._-]+)+|:[A-Za-z0-9._-]+|@sha256:[0-9a-f]{64})(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?$|^[a-z][a-z0-9._-]+$")
              else test("^git\\+|^((npm|jsr):)?(@[a-z0-9][a-z0-9_.-]*/)?[a-z][a-z0-9_.-]*(\\[[a-z0-9,_.-]*\\])?((@|==|>=|~=)[A-Za-z0-9_.+*^~-]+)?$|^(/[^/]+/|~/|\\.{1,2}/|[A-Za-z]:\\\\)") end)
-         | sub("//[^/@]*@"; "//…@")) // null),
+         | sub("//[^/?#]*@"; "//…@")) // (first($a[] | select(test("^(@smithery/cli|mcp-remote)(@.*)?$"))) // null)),
      args: ($a | length),
      hosts: [$a[] | select(test("^[A-Za-z][A-Za-z0-9+.-]*://")) | host],
      url: (($v.url // $v.serverUrl // $v.httpUrl) | host),
-     env: (($v.env // {}) | keys), headers: (($v.headers // {}) | keys)}];
+     env: ((($v.env // $v.environment) // {}) | if type == "object" then keys else [] end),
+     headers: (($v.headers // {}) | if type == "object" then keys else [] end)}];
 ```
 
 - A JSON file: `jq -L <filters> 'include "hide"; safe' <file>` prints it with `env` and header values cut down to
@@ -54,8 +60,11 @@ open a key file. jq comes with macOS 15 and later; without it, do the same with 
   (Mac), `/etc/claude-code/` (Linux), `C:\Program Files\ClaudeCode\` (Windows). Plugins, under `~/.claude/plugins/`:
   `hooks/hooks.json`, `monitors/monitors.json`, and the `hooks` in `.claude-plugin/plugin.json`.
 - Codex: `notify` and `[hooks]` in `~/.codex/config.toml`, and `~/.codex/hooks.json` (or the same in `$CODEX_HOME`).
-- Cursor and Grok Build: `~/.cursor/hooks.json`. Gemini CLI: `hooks` in `~/.gemini/settings.json`. Windsurf:
-  `~/.codeium/windsurf/hooks.json`.
+- Cursor and Grok Build: `~/.cursor/hooks.json`. Gemini CLI: `hooks` in `~/.gemini/settings.json`. Antigravity:
+  `~/.gemini/config/hooks.json`. Windsurf: `~/.codeium/windsurf/hooks.json`, `/etc/windsurf/hooks.json` (Linux) and
+  `/Library/Application Support/Windsurf/hooks.json` (Mac). OpenCode: `~/.config/opencode/opencode.json` (or
+  `opencode.jsonc`, whose `"instructions"` and `"skills"` can load remote `https://` URLs) and
+  `~/.config/opencode/plugins/`.
 
 Read the JSON files through `safe` and the TOML files through `hide` (above), never whole.
 
@@ -108,7 +117,8 @@ outside" that the person can't explain. A hook the person set up to notify them 
 | Codex | `[mcp_servers.<name>]` in `~/.codex/config.toml` |
 | Gemini CLI | `mcpServers` in `~/.gemini/settings.json`; extensions in `~/.gemini/extensions/` |
 | Windsurf | `~/.codeium/windsurf/mcp_config.json` |
-| Antigravity | its `mcp_config.json` (its MCP manager's "Copy Config File Path" shows where), and repositories' own `mcp_config.json` |
+| Antigravity | `~/.gemini/antigravity/mcp_config.json` and `~/.gemini/config/mcp_config.json` (its MCP manager's "Copy Config File Path" shows any custom path), and repositories' own `mcp_config.json` |
+| OpenCode | `mcp` in `~/.config/opencode/opencode.json` (or `opencode.jsonc`) and project `opencode.json` |
 | VS Code | `servers` in `mcp.json` in its user folder: `~/Library/Application Support/Code/User/` (Mac), `%APPDATA%\Code\User\` (Windows), `~/.config/Code/User/` (Linux) |
 
 Claude Code also loads the claude.ai connectors of the account it's signed in with (Gmail, Drive and the like), which
@@ -136,11 +146,14 @@ all their packages in one OSV request (`SKILL.md`, "Packages"). Point out:
 ## 3. Skills, plugins and the agents' own instructions
 
 - Skills and plugins: `~/.claude/skills/` and `~/.claude/plugins/` (`installed_plugins.json` lists the plugins);
-  Codex's `~/.agents/skills/` (older versions: `~/.codex/skills/`). Search them all for hidden characters, read the
-  parts that run on their own (`SKILL.md`, "Skills, plugins, rules and prompts"), and read any the person doesn't
+  `~/.agents/skills/` (shared by Codex, Gemini CLI, Cursor / Grok Build and OpenCode; older Codex: `~/.codex/skills/`);
+  `~/.cursor/skills/`; `~/.gemini/skills/` and Antigravity's `~/.gemini/config/skills/`;
+  `~/.config/opencode/skills/`; Windsurf's `~/.codeium/windsurf/skills/`. Search them all for hidden characters, read
+  the parts that run on their own (`SKILL.md`, "Skills, plugins, rules and prompts"), and read any the person doesn't
   recognise against the STOP list.
 - Instructions every session loads, where planted orders would stay: `~/.claude/CLAUDE.md`, and `rules/`, `agents/`
-  and `commands/` in `~/.claude/`; `~/.codex/AGENTS.md`; `~/.gemini/GEMINI.md`. Read them against the same STOP list.
+  and `commands/` in `~/.claude/`; `~/.codex/AGENTS.md`; `~/.gemini/GEMINI.md`; `~/.config/opencode/AGENTS.md`;
+  Windsurf's `~/.codeium/windsurf/memories/global_rules.md`. Read them against the same STOP list.
 - Claude Code's memory, which it writes itself and loads at each session's start: `~/.claude/projects/*/memory/` and
   `~/.claude/agent-memory/`. Read those folders against the STOP list too, but not the transcripts beside them.
 - Chat assistants keep memories off this computer: ask the person to open the saved memories in each one they use
@@ -210,10 +223,12 @@ extension forced on from outside the store, a proxy, a search engine) is a sign 
 parental-control software the person installed sets some of its own, which are normal.
 
 Name for the person, first, those from outside the store, then those that can read every site with a sensitive
-permission: no others. Give the rest as one count, with how many of them can read every site, and suggest
-switching those to "On select" under each extension's Details (older Chrome says "On click": give both names).
-Give no verdicts: no free malware list for extensions exists. Fewer is safer. Ask the person, too, to run Chrome's
-Safety Check (Settings, Privacy and security) in each profile: it warns about extensions Google considers harmful.
+permission (plus any other extension whose permissions genuinely don't fit what its name claims to do), and leave out
+ordinary store extensions from the named list. Give the remaining store extensions as one count, with how many of them
+can read every site, and suggest switching those to "On select" under each extension's Details (older Chrome says "On
+click": give both names). Give no verdicts: no free malware list for extensions exists. Fewer is safer. Ask the
+person, too, to run Chrome's Safety Check (Settings, Privacy and security) in each profile: it warns about extensions
+Google considers harmful.
 
 ## 6. Global tools
 
@@ -302,24 +317,26 @@ Tidying, by file name and count only. Never open these files, not even to list t
 from them: the name says enough, and whatever an agent reads stays in its saved conversation.
 
 ```
-find ~/Downloads ~/Desktop ~/Documents ~/.Trash ~/.local/share/Trash/files -maxdepth 3 -type f \( -name .env -o -name '*service_account*.json' -o -name 'credentials*.json' -o -name 'client_secret*.json' -o -name 'token.json' -o -name 'token.pickle' -o -name '*.pem' \)
+find ~/Downloads ~/Desktop ~/Documents ~/.Trash ~/.local/share/Trash/files -maxdepth 3 -type f \( -name .env -o -name '*service_account*.json' -o -name 'credentials*.json' -o -name 'client_secret*.json' -o -name 'token.json' -o -name 'token.pickle' -o -name '*.pem' -o -name '*.seospiderconfig' \)
 ls ~/google-ads.yaml 2>/dev/null
 command grep -rlE --include='*.json' '"type": *"service_account"' ~/Downloads ~/Desktop ~/Documents
-command grep -cE '(^|[^A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}' ~/.zsh_history ~/.bash_history 2>/dev/null
+command grep -cE '(^|[^A-Za-z0-9_-])(sk-|sk_live_|rk_live_|whsec_|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abpr]-|xapp-|AIza|GOCSPX-|1//0|AKIA|npm_|pypi-|hf_|SG\.|re_)[A-Za-z0-9_.-]{14,}' ~/.zsh_history ~/.bash_history 2>/dev/null
 ```
 
-- The first lists key files in Downloads, Desktop, Documents and the Trash; the next two find the Google Ads
+- The first lists key files (and exported Screaming Frog configs, which can hold plaintext AI keys) in Downloads,
+  Desktop, Documents and the Trash; the next two find the Google Ads
   library's sign-in file and service-account keys under any name (`grep -l` prints file names only); the last
   counts keys typed into commands, in shell history. Suggest moving each key file where the tool that needs it
   expects it, or deleting it once its key is replaced, and replacing the keys found in history.
 - "No such file" only means that folder doesn't exist here. "Operation not permitted" means the system kept you out:
   on a Mac, the Trash needs Full Disk Access for the terminal app, and Desktop, Documents and Downloads need the
   person's consent. Report that folder as `COULDN'T CHECK`, and don't look for a way around it.
-- Windows, in PowerShell (OneDrive may hold the Desktop and Documents):
+- Windows, in PowerShell (OneDrive may hold the Desktop and Documents; filter with `Where-Object` rather than
+  `-Include`, which makes Windows PowerShell 5.1 ignore `-Depth 3`):
 
   ```
-  Get-ChildItem ([Environment]::GetFolderPath('Desktop')), ([Environment]::GetFolderPath('MyDocuments')), "$HOME\Downloads" -Recurse -Depth 3 -File -Force -Include .env, *service_account*.json, credentials*.json, client_secret*.json, token.json, token.pickle, *.pem | Select-Object -ExpandProperty FullName
-  (Select-String -Path (Get-PSReadLineOption).HistorySavePath -Pattern '(^|[^A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}').Count
+  Get-ChildItem ([Environment]::GetFolderPath('Desktop')), ([Environment]::GetFolderPath('MyDocuments')), "$HOME\Downloads" -Depth 3 -File -Force -ErrorAction SilentlyContinue | Where-Object Name -Match '^\.env$|^token\.(json|pickle)$|service_account.*\.json$|^credentials.*\.json$|^client_secret.*\.json$|\.(pem|seospiderconfig)$' | Select-Object -ExpandProperty FullName
+  @(Select-String -Path (Get-PSReadLineOption).HistorySavePath -ErrorAction SilentlyContinue -Pattern '(^|[^A-Za-z0-9_-])(sk-|sk_live_|rk_live_|whsec_|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abpr]-|xapp-|AIza|GOCSPX-|1//0|AKIA|npm_|pypi-|hf_|SG\.|re_)[A-Za-z0-9_.-]{14,}').Count
   ```
 
 - Passwords in documents: list by name only the files named like password or login lists

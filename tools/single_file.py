@@ -1,8 +1,9 @@
 """Build single-file/SKILL.md: the whole skill in one file, for sites that take a single SKILL.md.
 
-Run from anywhere: python3 -I tools/single_file.py
-It reads skills/safe-install and writes single-file/SKILL.md. The text is unchanged: the guides follow the main
-instructions, each under a heading with its file name, so every reference in the text still finds its target.
+Run from anywhere: python3 -I tools/single_file.py [--check]
+It reads skills/safe-install and writes single-file/SKILL.md (or checks that it matches with --check). The text is
+unchanged: the guides follow the main instructions, each under a heading with its file name, so every reference in the
+text still finds its target.
 """
 import pathlib
 import re
@@ -41,8 +42,14 @@ def main():
         sys.exit(f"guides on disk {on_disk} differ from the list {sorted(GUIDES)}")
     license_text = (SKILL / "LICENSE").read_text(encoding="utf-8").rstrip("\n")
     parts.append(f"\n---\n\n# License\n\n{license_text}\n")
+    expected = "".join(parts)
+    if "--check" in sys.argv[1:]:
+        if not OUT.exists() or OUT.read_text(encoding="utf-8") != expected:
+            sys.exit(f"{OUT.relative_to(ROOT)} is out of sync: run python3 -I tools/single_file.py")
+        print(f"ok: {OUT.relative_to(ROOT)} is in sync ({len(expected)} bytes)")
+        return
     OUT.parent.mkdir(exist_ok=True)
-    OUT.write_text("".join(parts), encoding="utf-8")
+    OUT.write_text(expected, encoding="utf-8")
     print(f"wrote {OUT.relative_to(ROOT)}: {OUT.stat().st_size} bytes")
 
 

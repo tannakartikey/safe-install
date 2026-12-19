@@ -14,8 +14,8 @@ reading the same files can, and a scheduled agent with permission prompts off is
 
 **What it records,** one line per item (kind, name, SHA-256), sorted, from the places `checkup.md` names:
 - the agents' settings: hooks, permissions, trusted folders and MCP servers, read through `checkup.md`'s filter
-  (what each server runs and its web address's host; the names of `env` entries and headers, never their values, so
-  a replaced key isn't a change);
+  (what each server runs, a hash of its redacted command and arguments so a silent argument change shows up, and its
+  web address's host; the names of `env` entries and headers, never their values, so a replaced key isn't a change);
 - skills, plugins and the agents' instruction files: each file's path and hash;
 - browser extensions: each profile's extension IDs, and where each came from;
 - global tools, the packages in npm's `_npx` cache, and MCP servers' packages, with versions;
@@ -69,9 +69,10 @@ The person does this in their own browser. The agent gives the list and the link
 - **Google Account:** Security Checkup (https://myaccount.google.com/security-checkup), the recovery phone and email,
   devices (sign out of any not recognised), linked apps (the "Agent access" filter shows those linked to agents), and
   app passwords (remove them).
-- **Clients' properties:** users and owners in Search Console (and its ownership history), GA4 (Access management),
-  Google Ads (users, "Access expires", and the change history for edits nobody made) and Business Profile (People and
-  access). Remove anyone, and any tool, that no longer needs access.
+- **Clients' properties:** users and owners in Search Console (and its ownership history), Bing Webmaster Tools, GA4
+  (Access management), Google Tag Manager (users with `Publish` rights, and recent container versions), Google Ads
+  (users, "Access expires", and the change history for edits nobody made) and Business Profile (People and access).
+  Remove anyone, and any tool, that no longer needs access, deleting old verification files or tags first.
 - **Google Cloud and the AI providers:** API keys and service-account keys nobody uses: disable or delete them.
 - **GitHub:** SSH and deploy keys, tokens, authorised OAuth apps and installed GitHub Apps, sessions, and the security
   log.

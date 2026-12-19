@@ -1,4 +1,4 @@
-# Active threats, as of 18 December 2026
+# Active threats, as of 19 December 2026
 
 These are the campaigns hitting people who work with AI agents, with sources and what to do. Read the date: this list
 goes stale. For anything newer, search recent news by technique (see `SKILL.md` → *What is active right now*). OSV
@@ -151,6 +151,22 @@ What to do:
 
 Sources: https://www.island.io/blog/devgating-the-pypi-malware-that-stays-silent-until-it-finds-a-developer,
 https://thehackernews.com/2026/12/8-malicious-pypi-packages-use-python.html
+
+## Malicious `n8n-nodes-*` community packages and n8n takeovers, from Jan 2026
+
+An npm campaign published fake n8n community nodes — including `n8n-nodes-hfgjf-irtuinvcm-lasdqewriit`, posing as a
+Google Ads connector — to steal OAuth tokens and saved credentials. In n8n, community nodes installed from npm run
+unsandboxed inside the main server process, with full access to `N8N_ENCRYPTION_KEY` and every stored credential, even
+on n8n 2.0. Separately, n8n expression and file-read flaws (`CVE-2025-68613`, `CVE-2026-21858`) let attackers read the
+encryption key and decrypt the credential database on unpatched self-hosted servers.
+
+What to do:
+- Check any `n8n-nodes-*` package like any npm package before installing it, and keep `N8N_COMMUNITY_PACKAGES_ENABLED=false`
+  where community nodes aren't needed.
+- Keep self-hosted n8n updated to current 2.x fixes and run `n8n audit`.
+
+Sources: https://thehackernews.com/2026/01/n8n-supply-chain-attack-abuses.html,
+https://docs.n8n.io/nodes/community-nodes/risks/, https://nvd.nist.gov/vuln/detail/CVE-2026-21858
 
 ## AI recommendation poisoning: "Summarize with AI" links that plant memories, from 10 Feb 2026
 
