@@ -71,8 +71,6 @@ password written into a config file) never override `SKILL.md`; their security a
   `~/.claude/history.jsonl` (`claude purge` clears them), and its memory sits beside the transcripts, loaded at each
   session's start. `/feedback`, `/bug` and `/share` send the whole transcript to Anthropic, kept five years: never from
   a session that saw keys or client data.
-- **Plugins can update themselves** from their marketplace, so what was reviewed can change. `claude plugin details
-  <name>` lists a plugin's parts without starting a session.
 
 Latest: https://code.claude.com/docs/en/security, https://code.claude.com/docs/en/permissions,
 https://code.claude.com/docs/en/permission-modes, https://code.claude.com/docs/en/sandboxing,
@@ -85,7 +83,10 @@ https://code.visualstudio.com/docs/debugtest/tasks.
 ## Keys
 
 - **One key per tool or client,** so each can be revoked alone. Limit each to the API it calls (in Google Cloud, set
-  API restrictions on every key), on an account with a spend limit or a budget alert.
+  API restrictions on every key), on an account with a spend limit or a budget alert, and send it in a header rather
+  than the URL (Google's `x-goog-api-key`).
+- **Key files** (`service_account.json`, `credentials.json`, `token.json`) live where the tool that needs them expects
+  them, never in Downloads, the Desktop, the Trash or git, where stealers sweep.
 - **Keys reach tools from the environment or a file, never the chat.** In a project's `.mcp.json`, write `${NAME}`,
   which Claude Code fills in from the environment, so the key never lands in the file.
 - **Before an agent's first commit in a project:** `.env` and key files are in `.gitignore` and absent from
@@ -136,11 +137,11 @@ https://support.google.com/google-ads/answer/12864492, https://support.google.co
 https://support.google.com/business/answer/14509283, https://support.google.com/accounts/answer/13533235,
 https://docs.cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys.
 
-## Client data
+## Client data and connectors
 
 Before a client's exports, CRM lists or contracts go through an agent, check that the account doesn't let the AI
-provider train on them (or use a work plan). Give the agent only the columns the task needs, with names, emails and
-phone numbers removed.
+provider train on them (or use a work plan), and give it only the columns the task needs (`SKILL.md`). Email, Drive,
+Slack and CRM connectors get only the scopes the job needs, and are disconnected when the job ends.
 
 Latest: https://code.claude.com/docs/en/data-usage,
 https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/.
@@ -149,10 +150,7 @@ https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/.
 
 Scripts an agent adds to a client's site (widgets, tags, libraries) load from the site's own domain where practical.
 Otherwise, tell the person which outside domain will run code on every page: polyfill.io's did, after it changed
-hands in 2024. On Cloudflare Workers ("Edge SEO" or AI-bot logging), send only an explicit allowlist of non-sensitive
-headers (`User-Agent`, path), never raw `request.headers`, and exclude `/wp-admin*`, `/wp-login.php*` and `/wp-json*`
-from the Worker's route so admin session cookies and `Authorization` headers never reach a third party. On self-hosted
-n8n, keep n8n on 2.0 or later (where `N8N_BLOCK_ENV_ACCESS_IN_NODE=true` and `Execute Command` are off by default),
+hands in 2024. Cloudflare Workers that log bots: `how-to-review.md`. On self-hosted n8n, keep n8n on 2.0 or later (where `N8N_BLOCK_ENV_ACCESS_IN_NODE=true` and `Execute Command` are off by default),
 run `n8n audit`, and set `N8N_COMMUNITY_PACKAGES_ENABLED=false` unless vetted community nodes are needed.
 
 Latest: https://best.openssf.org/Concise-Guide-for-Developing-More-Secure-Software.
@@ -170,11 +168,9 @@ https://developer.wordpress.org/news/2026/02/from-abilities-to-ai-agents-introdu
 
 ## Browsers
 
-- **A browser agent** (Claude in Chrome, an AI browser, a browser MCP server attached to the person's Chrome) works in
-  a profile of its own, signed in only to what the task needs: never the one with email, banking, the password
-  manager or clients' admin logins.
-- **An extension that can read every site:** set its site access to "On select" ("On click" in older Chrome;
-  Manage extensions, then Details), so it reads a page only when clicked.
+- **A browser agent** works in a profile of its own (`SKILL.md`), never the one with email, banking, the password
+  manager or clients' admin logins. **An extension that can read every site:** site access "On select" ("On click" in
+  older Chrome), under Manage extensions, then Details.
 - **Claude in Chrome** starts its side panel on "Automatically approve": where the profile holds clients' logins, use
   "Manually approve". Connect Claude Code to Chrome for a session (`claude --chrome`) rather than turning on
   "Enabled by default".
@@ -184,12 +180,7 @@ https://support.google.com/chrome_webstore/answer/2664769.
 
 ## The network
 
-- **Docker:** publish a container's port as `127.0.0.1:<port>:<port>`. Its default publishes on all addresses, and
-  on Linux it gets past the `ufw` firewall.
-- **Local MCP servers:** stdio, or a token if they use HTTP, since web pages open in the browser can reach
-  `127.0.0.1` too.
-
-Latest: https://docs.docker.com/engine/network/packet-filtering-firewalls/,
+Docker's ports and local MCP servers: `SKILL.md`, "Servers and open ports". Latest: https://docs.docker.com/engine/network/packet-filtering-firewalls/,
 https://modelcontextprotocol.io/docs/tutorials/security/security_best_practices.
 
 ## GitHub
@@ -209,9 +200,8 @@ https://docs.github.com/en/authentication/keeping-your-account-and-data-secure.
 
 ## Installing packages
 
-- **Install scripts:** npm 12, pnpm 10 and later, Yarn 4.14 and later, and Bun hold dependencies' install scripts
-  back until someone approves them. npm 11 and older run them all, and every stable Node.js still ships npm 11 or 10.
-  Offer npm 12, at the exact version you checked like any package (`npm install -g npm@<version>`). Otherwise
+- **Install scripts:** every stable Node.js still ships npm 11 or 10, which run every dependency's install script
+  (`SKILL.md`). Offer npm 12, at the exact version you checked like any package (`npm install -g npm@<version>`). Otherwise
   `allow-git=none` and `allow-remote=none` in `~/.npmrc` (npm 12's defaults; npm 11.15 or later) keep dependencies
   from coming from git or a web address.
 - **Holding back fresh releases,** in the user-wide file that one-off runs (`npx`, `pnpm dlx`, `uvx`, `bunx`) read too:
@@ -230,8 +220,6 @@ https://docs.github.com/en/authentication/keeping-your-account-and-data-secure.
   have: pnpm's `trustPolicy: no-downgrade` and Yarn's `npmTrustPolicy` refuse it.
 - **uv can stop a sync when a locked package matches a malware report:** `malware-check = true` under `[audit]` in
   `~/.config/uv/uv.toml`.
-- **Python packages from wheels only** (`--only-binary :all:`, or uv's `--no-build`), so nothing deep in the tree runs
-  build code at install.
 
 Latest: https://docs.npmjs.com/cli/v12/commands/npm-install-scripts, https://docs.npmjs.com/cli/v12/using-npm/config,
 https://pnpm.io/supply-chain-security, https://pnpm.io/settings, https://yarnpkg.com/configuration/yarnrc,
@@ -283,9 +271,7 @@ checkup, offer them in one line, once, leaving out any they already have. Set up
   counts once a restore from it has worked: CISA says to "regularly test partial and full restores".
 - **Unexpected requests** to sign in, pay, install or "verify": go to the site yourself, or call a number you
   already have. Never give remote control to someone who contacted you.
-- **Permission prompts stay on where the keys are.** Sessions with prompts turned off (`--dangerously-skip-permissions`
-  and other "YOLO" modes) belong in a container or virtual machine that holds no keys but the agent's own login, with
-  no network beyond what the task needs.
+- **Permission prompts stay on where the keys are** (above, "The agent's own settings").
 - **Admin rights stay with the person:** an agent never runs `sudo` or accepts an admin prompt. It shows the
   command, and the person runs it.
 

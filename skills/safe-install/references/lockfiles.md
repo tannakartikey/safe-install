@@ -36,7 +36,7 @@ that step, never a clean result.
 
    Each line is code from outside the registry: a git repository, a web address, a private registry or a linked local
    folder. Read it before installing; a host nobody can name is a `STOP`. Also read the project's `.npmrc` through
-   `hide` (`checkup.md`, top), since it can hold tokens: its `registry=` and `@scope:registry=` can send every install
+   `hide` (`hide-keys.md`), since it can hold tokens: its `registry=` and `@scope:registry=` can send every install
    somewhere else.
 5. **Check that each registry address is its entry's own file.** A lockfile can name a clean package while pointing
    at another package's file. Any line this prints is a `STOP`:

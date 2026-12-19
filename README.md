@@ -85,7 +85,7 @@ paid data APIs, install extensions that can read every page, and keep a lot of v
 
 ## Install
 
-The skill is the `skills/safe-install` folder: one instructions file (`SKILL.md`) and seven short guides, all plain
+The skill is the `skills/safe-install` folder: one instructions file (`SKILL.md`) and ten short guides, all plain
 text. Read it before installing it, or have your agent read it: that's exactly what this skill teaches.
 
 Download `safe-install.zip` from the [latest release](https://github.com/tannakartikey/safe-install/releases/latest).
@@ -105,7 +105,7 @@ the release's signed record. Or compare its SHA-256 with the one in the release 
 | **Cursor / Grok Build** | Copy into `~/.cursor/skills/safe-install/` (every project) or `.cursor/skills/safe-install/` (one project). |
 | **Gemini CLI & Antigravity** | Gemini CLI: `~/.gemini/skills/safe-install/`. Antigravity: `~/.gemini/config/skills/safe-install/` (or `.agents/skills/safe-install/` in a project). |
 | **OpenCode & Windsurf** | OpenCode: `~/.config/opencode/skills/safe-install/`. Windsurf: `~/.codeium/windsurf/skills/safe-install/`. |
-| **Single-file sites & ChatGPT Projects** | Use `single-file/SKILL.md` (all seven guides combined in one file, built by `tools/single_file.py`), or point `AGENTS.md` / `GEMINI.md` / a rule at `/path/to/safe-install/SKILL.md`. |
+| **Single-file sites & ChatGPT Projects** | Use `single-file/SKILL.md` (all ten guides combined in one file, built by `tools/single_file.py`), or point `AGENTS.md` / `GEMINI.md` / a rule at `/path/to/safe-install/SKILL.md`. |
 
 **Needs:** nothing new for the install checks. The lookups use what every Mac, Windows and Linux computer has (curl
 or PowerShell), plus npm for npm packages and Python for Python packages, which you have if you use them. Your agent

@@ -13,7 +13,7 @@ PowerShell on Windows), and have them read it before it's scheduled. A script ca
 reading the same files can, and a scheduled agent with permission prompts off is exactly what attackers look for.
 
 **What it records,** one line per item (kind, name, SHA-256), sorted, from the places `checkup.md` names:
-- the agents' settings: hooks, permissions, trusted folders and MCP servers, read through `checkup.md`'s filter
+- the agents' settings: hooks, permissions, trusted folders and MCP servers, read through the filter in `hide-keys.md`
   (what each server runs, a hash of its redacted command and arguments so a silent argument change shows up, and its
   web address's host; the names of `env` entries and headers, never their values, so a replaced key isn't a change);
 - skills, plugins and the agents' instruction files: each file's path and hash;

@@ -4,54 +4,27 @@ Read-only: read files, change nothing, and run nothing but version checks and th
 `~` below is `%USERPROFILE%`; `%APPDATA%` is `~\AppData\Roaming` and `%LOCALAPPDATA%` is `~\AppData\Local`. In
 Windows PowerShell, use `curl.exe` or `Invoke-RestMethod`, not `curl`.
 
-Report as `SKILL.md` says under "Checking this computer": the overall picture first, then only what needs the person,
-and say that a checkup isn't a malware scan. Keep your own eyes open beyond the steps here too: if anything else on the
-computer looks unusual or out of place, mention it plainly. A command that fails, or a folder the system won't let you
-read, is `COULDN'T CHECK` for that part, never a clean result.
+**Keys:** read every settings file, MCP config, startup entry and crontab through the filter in `hide-keys.md`
+(save it once as `hide.jq` in a new temporary folder, called `<filters>` here), never whole. A command that fails, or
+a folder the system won't let you read, is `COULDN'T CHECK` for that part, never a clean result. Keep your own eyes
+open beyond the steps here: if anything else on the computer looks unusual or out of place, mention it plainly.
 
-**Reading settings without seeing keys.** Settings files, MCP configs, startup entries and crontabs hold keys, in
-`env` blocks, headers, web addresses and command lines: never print one whole. Save this filter as `hide.jq` in a
-new temporary folder (`mktemp -d`), called `<filters>` below:
-
-```
-def host: if type == "string" then ((capture("^(?<s>[A-Za-z][A-Za-z0-9+.-]*://)([^/?#]*@)?(?<h>[^/?#]*)") | .s + .h) // "(not a plain web address)") else . end;
-def hide: gsub("(?<s>[A-Za-z][A-Za-z0-9+.-]*://)([^/\\s\"'?#]*@)?(?<h>[^/\\s\"'?#]+)[^\\s\"']*"; "\(.s)\(.h)/…")
-  | gsub("(?<b>(?i:bearer|basic)\\s+)[^\\s\"']+"; "\(.b)…")
-  | gsub("(?<k>[^\\s\"'=:,]*(?i:key|token|secret|passw|pwd|auth|cred|cookie|session|private|webhook)[^\\s\"'=:,]*[\"']?\\s*[=:]\\s*)(?:\"[^\"]*\"|'[^']*'|[^\\s\"',]+)"; "\(.k)…")
-  | gsub("(?<f>(^|[\\s\"'])(-u|--user|-[-A-Za-z]*(?i:key|token|secret|pass|auth|cred)[-A-Za-z]*)[\"']?(\\s*,\\s*[\"']?|\\s+[\"']?))[^\\s\"',\\]]+"; "\(.f)…")
-  | gsub("(?<p>sk-|sk_live_|rk_live_|whsec_|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abpr]-|xapp-|AIza|GOCSPX-|1//0|AKIA|npm_|pypi-|hf_|SG\\.|re_)[A-Za-z0-9_.-]{8,}|(?<j>eyJ)[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}"; "\(.p // .j)…");
-def safe: walk(if type == "object" then with_entries(
-    if (.key | test("^(?i:env|environment|headers|http_headers|EnvironmentVariables)$")) and (.value | type) == "object" then .value |= keys
-    elif (.key | test("(?i:key|token|secret|passw|pwd|auth|cred|cookie|session|bearer|private|webhook)")) and (.key | test("(?i:Helper|Refresh|Export|Path|File|Dir|Mode|Store|Level|Prompt|Allow|Url|Host|Name|Type)s?$") | not) and (.value | type) == "string" then .value = "…"
-    else . end) else . end)
-  | walk(if type == "string" then hide else . end);
-def mcp: [.. | objects | (.mcpServers? // .servers? // (if (.mcp? | type) == "object" then (.mcp.servers? // .mcp) else empty end)) | objects | to_entries[] | select((.value | type) == "object" and (.value | has("command") or has("url") or has("serverUrl") or has("httpUrl"))) | .value as $v
-  | (if ($v.command | type) == "array" then ($v.command[0] // null) else $v.command end) as $cmd
-  | ([if ($v.command | type) == "array" then $v.command[1:][] else empty end, ($v.args // [])[]] | map(tostring)) as $a
-  | (($cmd // "") | tostring | test("(^|[/\\\\])(docker|podman)(\\.exe)?$")) as $docker
-  | {name: .key,
-     command: ($cmd | if type == "string" then sub("\\s+(-|[A-Za-z_]+=).*"; " …") else . end),
-     runs: (first(range(0; $a | length) as $i | $a[$i]
-         | select($i == 0 or ($a[$i - 1] | test("^(-.*(?i:key|token|secret|pass|auth|cred)|-e|--env|--header|-H)$") | not))
-         | select(test("^(run|dlx|x|exec|tool|npx|uvx|bunx|pnpx|pnpm|yarn|bun|uv|pipx|deno|node|python3?|py)$|^(@smithery/cli|mcp-remote)(@.*)?$") | not)
-         | select(if $docker then test("^[a-z0-9][a-z0-9._-]*((:[0-9]+)?(/[a-z0-9._-]+)+|:[A-Za-z0-9._-]+|@sha256:[0-9a-f]{64})(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?$|^[a-z][a-z0-9._-]+$")
-             else test("^git\\+|^((npm|jsr):)?(@[a-z0-9][a-z0-9_.-]*/)?[a-z][a-z0-9_.-]*(\\[[a-z0-9,_.-]*\\])?((@|==|>=|~=)[A-Za-z0-9_.+*^~-]+)?$|^(/[^/]+/|~/|\\.{1,2}/|[A-Za-z]:\\\\)") end)
-         | sub("//[^/?#]*@"; "//…@")) // (first($a[] | select(test("^(@smithery/cli|mcp-remote)(@.*)?$"))) // null)),
-     args: ($a | length),
-     hosts: [$a[] | select(test("^[A-Za-z][A-Za-z0-9+.-]*://")) | host],
-     url: (($v.url // $v.serverUrl // $v.httpUrl) | host),
-     env: ((($v.env // $v.environment) // {}) | if type == "object" then keys else [] end),
-     headers: (($v.headers // {}) | if type == "object" then keys else [] end)}];
-```
-
-- A JSON file: `jq -L <filters> 'include "hide"; safe' <file>` prints it with `env` and header values cut down to
-  their names, and anything that looks like a key in other values replaced by `…`.
-- Text (a crontab, a TOML file, an `.npmrc`): `jq -L <filters> -rR 'include "hide"; hide' <file>`, or pipe it in.
-- MCP servers: `jq -L <filters> 'include "hide"; mcp' <file>` (section 2).
-
-It hides what looks like a key, not every secret: still name the variable or the file, never the value, and never
-open a key file. jq comes with macOS 15 and later; without it, do the same with another tool the computer has
-(Python, run as `python3 -I`, or Node), or report that part as `COULDN'T CHECK`. Never fall back to printing the file.
+**The report:**
+1. Start with the overall picture in a line: whether anything suggests an attack, and how many things to tidy.
+2. Then only what needs the person's eyes, most serious first, each with what to do about it:
+   1. anything that may be at work right now: an installed malicious package, a hook or task running a file nobody
+      recognises, an extension from outside the store that can read every site, a server, tool, startup entry, AI
+      agent or SSH key nobody added;
+   2. holes attackers use now: a flaw an advisory or CISA's list of exploited flaws names, in something installed and
+      in use (a browser, a browser build, an agent, a package); a system that no longer gets security fixes; a dev
+      server or database open to the network;
+   3. tidying: pinning versions, other updates, old browser builds nothing uses, keys lying around, extensions to
+      prune.
+3. Say in a line what the checkup can't judge: it isn't a malware scan, and extensions get a review list, never a
+   verdict, because no free malware list for them exists.
+4. End by offering, in one line, the habits that catch what checks can't (`good-practice.md`), including a weekly
+   sweep that speaks up only when something changes, and the reviews every few months (`sweep.md`).
+5. Their MCP servers, extensions and paths are private: they stay in this conversation.
 
 ## 1. What runs on its own: agents' hooks and settings
 
@@ -66,7 +39,7 @@ open a key file. jq comes with macOS 15 and later; without it, do the same with 
   `opencode.jsonc`, whose `"instructions"` and `"skills"` can load remote `https://` URLs) and
   `~/.config/opencode/plugins/`.
 
-Read the JSON files through `safe` and the TOML files through `hide` (above), never whole.
+Read the JSON files through `safe` and the TOML files through `hide` (`hide-keys.md`), never whole.
 
 **Permission prompts.** Claude Code's auto mode (its starting mode since version 2.1.283) and Codex's default sandbox
 are normal: don't report them. `REVIEW` what lets an agent act with nobody approving, since a web page or a
@@ -126,7 +99,7 @@ no file here lists: the person sees them at claude.ai, under Settings, Connector
 
 These files hold keys, in settings and sometimes inside a command or web address. Pull out only what each server
 runs, its web address's host, and the names of its variables and headers. Run this on each JSON file, with the filter
-from the top of this guide:
+from `hide-keys.md`:
 
 ```
 jq -L <filters> 'include "hide"; mcp' <file>
@@ -253,7 +226,7 @@ entry runs, and name only the entries the person doesn't recognise. One nobody s
 or a temporary folder, downloads something and runs it, decodes text and runs it, or starts an AI agent, PowerShell
 or a script, is a sign of an attack. Apps' own helpers and updaters, run from where apps live (`/Applications`,
 `Application Support`, `Program Files`, `AppData\Local\Programs` and the like), are normal, and so is the weekly
-sweep (`sweep.md`) if the person set one up. Read commands and crontabs through `hide` (top of this guide).
+sweep (`sweep.md`) if the person set one up. Read commands and crontabs through `hide` (`hide-keys.md`).
 - **Mac:** `ls -la ~/Library/LaunchAgents /Library/LaunchAgents /Library/LaunchDaemons`. For what one runs,
   `plutil -convert json -o - <file> | jq -L <filters> 'include "hide"; safe'`, never `plutil -p`, which prints its
   `EnvironmentVariables`; and `crontab -l | jq -L <filters> -rR 'include "hide"; hide'`. Login and background items
@@ -373,6 +346,3 @@ command grep -cE '(^|[^A-Za-z0-9_-])(sk-|sk_live_|rk_live_|whsec_|ghp_|gho_|ghs_
 
 `active-threats.md` names, in each campaign's entry, the files, folders and packages it leaves behind.
 Look for each one, read-only. One found is a sign of an attack.
-
-End by offering, in one line, the habits that catch what checks can't (`good-practice.md`), with the weekly sweep and
-the reviews every few months (`sweep.md`).

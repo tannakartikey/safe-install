@@ -12,9 +12,12 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SKILL = ROOT / "skills" / "safe-install"
 OUT = ROOT / "single-file" / "SKILL.md"
-GUIDES = ["how-to-review", "lockfiles", "if-you-find-something", "checkup", "sweep", "good-practice", "active-threats"]
+GUIDES = [
+    "searches", "code-from-outside", "how-to-review", "hide-keys", "lockfiles", "if-you-find-something", "checkup",
+    "sweep", "good-practice", "active-threats",
+]
 
-NOTE = """> **Single-file edition.** This one file holds the whole skill: the main instructions first, then the seven guides
+NOTE = """> **Single-file edition.** This one file holds the whole skill: the main instructions first, then the ten guides
 > they point to, each under a heading with its file name, such as `references/checkup.md`. There is no `references`
 > folder: when the text says to read or follow a guide, go to its heading below. A guide's `SKILL.md` means the main
 > instructions above it. The same skill as separate files, with its tests: https://github.com/tannakartikey/safe-install
